@@ -55,7 +55,7 @@
   --ink-muted: #B99BD1;
   --ink-dark: #1F003A;
   --ink-dark-muted: #583578;
-  --ink-placeholder: #8B6DA8;
+  --ink-placeholder: #6C4D8C;
 
   --radius-shell: 28px;
   --radius-card: 18px;
@@ -364,12 +364,28 @@ select:focus-visible,
   font-weight: 700;
 }
 
-/* ---------- Empty State ---------- */
+/* ---------- Empty & Toast States ---------- */
 .empty-state {
   text-align: center;
   color: var(--ink-muted);
   font-size: 17px;
   padding: 64px 16px;
+}
+
+.toast-bar {
+  position: fixed;
+  bottom: 24px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 9999;
+  background: var(--surface-active);
+  color: var(--ink-dark);
+  padding: 10px 20px;
+  border-radius: var(--radius-pill);
+  font-size: 14px;
+  font-weight: 500;
+  box-shadow: 0 12px 32px rgba(8, 0, 18, 0.45);
+  animation: popIn 160ms ease-out;
 }
 
 /* ---------- Lessons List & Cards ---------- */
@@ -512,6 +528,7 @@ select:focus-visible,
 .card-status-text.unclosed {
   color: var(--accent-yellow);
   font-weight: 500;
+  --hex-ink: #4B0082;
 }
 
 /* Active lesson: wider, #F6E9FF, stepped progress bar */
@@ -538,7 +555,7 @@ select:focus-visible,
   background: #48027C;
 }
 .lesson-card.past .lesson-card-left {
-  opacity: 0.62;
+  opacity: 0.72;
 }
 .lesson-card.past .card-status-text {
   color: var(--ink-white);
@@ -555,6 +572,7 @@ select:focus-visible,
 }
 .lesson-card.escalated .card-status-text.unclosed {
   color: var(--ink-dark);
+  --hex-ink: #E2FA00;
 }
 .lesson-card.escalated .card-action-btn:hover {
   background: rgba(31, 0, 58, 0.12);
