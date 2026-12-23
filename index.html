@@ -4,1401 +4,179 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>((квантtouch))</title>
-
-  <!-- Tailwind CSS -->
-  <script src="https://cdn.tailwindcss.com"></script>
-
-  <!-- Lucide Icons -->
-  <script src="https://unpkg.com/lucide@latest"></script>
-
-  <style>
-    @font-face {
-      font-family: 'Blocky';
-      src: url('./fonts/blocky.ttf') format('truetype');
-      font-weight: normal;
-      font-style: normal;
-      font-display: block;
-    }
-
-    @font-face {
-      font-family: 'TikTok Sans';
-      src: url('./fonts/tiktok-sans-cyrillic.woff2') format('woff2');
-      font-weight: 300 900;
-      font-style: normal;
-      font-display: swap;
-      unicode-range: U+0301, U+0400-045F, U+0490-0491, U+04B0-04B1, U+2116;
-    }
-
-    @font-face {
-      font-family: 'TikTok Sans';
-      src: url('./fonts/tiktok-sans-latin.woff2') format('woff2');
-      font-weight: 300 900;
-      font-style: normal;
-      font-display: swap;
-      unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
-    }
-
-    :root {
-      --bg-shell: #1A002E;
-      --accent-lime: #E2FA00;
-      --accent-purple: #9300FF;
-    }
-
-    * {
-      box-sizing: border-box;
-    }
-
-    body {
-      font-family: 'TikTok Sans', system-ui, -apple-system, sans-serif;
-      background: linear-gradient(120deg, #B500E6 0%, #5B0A82 42%, #7D7FA3 100%);
-      min-height: 100vh;
-      margin: 0;
-      padding: 40px 24px;
-      color: #FFFFFF;
-      display: flex;
-      justify-content: center;
-      align-items: center;
-      -webkit-font-smoothing: antialiased;
-    }
-
-    .app-shell {
-      width: 100%;
-      max-width: 920px;
-      background-color: var(--bg-shell);
-      border-radius: 28px;
-      padding: 40px 46px 56px 46px;
-      box-shadow: 0 30px 80px rgba(10, 0, 20, 0.5);
-    }
-
-    .logo-text {
-      color: var(--accent-lime);
-      line-height: 1;
-      letter-spacing: -0.01em;
-      user-select: none;
-      display: inline-flex;
-      align-items: center;
-    }
-
-    .roster-scroll::-webkit-scrollbar {
-      width: 5px;
-    }
-    .roster-scroll::-webkit-scrollbar-track {
-      background: transparent;
-    }
-    .roster-scroll::-webkit-scrollbar-thumb {
-      background: #8B60AC;
-      border-radius: 999px;
-    }
-
-    .lesson-logo-svg {
-      display: block;
-      width: 78px;
-      flex-shrink: 0;
-      overflow: hidden;
-    }
-
-    @media (max-width: 640px) {
-      body {
-        padding: 12px;
-        align-items: flex-start;
-      }
-      .app-shell {
-        padding: 24px 16px 32px 16px;
-        border-radius: 20px;
-      }
-    }
-  </style>
+  <link rel="stylesheet" href="./styles.css">
 </head>
 <body>
 
-  <main class="app-shell">
-    <!-- Header -->
-    <header class="flex items-center justify-between mb-9 px-4">
-      <div class="logo-text gap-[5px]">
-        <span class="text-[28px] font-light leading-none">(</span>
-        <span class="text-[19px] font-normal leading-none">(</span>
-        <span class="text-[26px] leading-none"><span class="font-normal">квант</span><span class="font-bold">touch</span></span>
-        <span class="text-[19px] font-normal leading-none">)</span>
-        <span class="text-[28px] font-light leading-none">)</span>
-      </div>
+  <!-- Inline SVG Sprite (sharp, zero-CDN icons matching Figma) -->
+  <svg xmlns="http://www.w3.org/2000/svg" style="display:none" aria-hidden="true">
+    <symbol id="i-tab-add" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+      <rect x="3" y="4" width="18" height="16" rx="2"/>
+      <path d="M3 8h18" fill="currentColor"/>
+      <rect x="3" y="4" width="18" height="4" fill="currentColor" stroke="none"/>
+      <path d="M12 11v6M9 14h6"/>
+    </symbol>
+    <symbol id="i-ticket" viewBox="0 0 24 24" fill="currentColor">
+      <path d="M3 7a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v3a2 2 0 0 0 0 4v3a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-3a2 2 0 0 0 0-4V7Z"/>
+    </symbol>
+    <symbol id="i-tickets-stack" viewBox="0 0 24 24" fill="currentColor">
+      <path d="M6 5.5 18.2 3a1.5 1.5 0 0 1 1.8 1.2l.4 2.1H6Z" opacity="0.72"/>
+      <path d="M3 9a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v2.4a2.1 2.1 0 0 0 0 4.2V18a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-2.4a2.1 2.1 0 0 0 0-4.2V9Z"/>
+    </symbol>
+    <symbol id="i-ticket-plus" viewBox="0 0 24 24" fill="currentColor">
+      <path d="M3 7a2 2 0 0 1 2-2h13a2 2 0 0 1 2 2v2.5a2 2 0 0 0-1.5 1.9c0 .3.1.6.2.9A5.5 5.5 0 0 0 12 17.8V19H5a2 2 0 0 1-2-2v-3a2 2 0 0 0 0-4V7Z"/>
+      <circle cx="17.5" cy="17.5" r="4.5" fill="currentColor"/>
+      <path d="M17.5 15.2v4.6M15.2 17.5h4.6" stroke="#4A0080" stroke-width="1.8" stroke-linecap="round"/>
+    </symbol>
+    <symbol id="i-settings" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+      <circle cx="12" cy="12" r="8"/>
+      <circle cx="12" cy="12" r="2.2" fill="currentColor"/>
+      <path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>
+      <path d="M12 12V4.5M12 12l6.5 3.8M12 12l-6.5 3.8"/>
+    </symbol>
+    <symbol id="i-hex-alert" viewBox="0 0 24 24" fill="currentColor">
+      <path d="M7.5 3h9L21 12l-4.5 9h-9L3 12l4.5-9Z"/>
+      <path d="M12 7.5v5.5" stroke="#E2FA00" stroke-width="2.4" stroke-linecap="round"/>
+      <circle cx="12" cy="16.2" r="1.4" fill="#E2FA00"/>
+    </symbol>
+    <symbol id="i-tri-alert" viewBox="0 0 24 24" fill="currentColor">
+      <path d="M12 3 2.3 20a1 1 0 0 0 .9 1.5h17.6a1 1 0 0 0 .9-1.5L12 3Z"/>
+      <path d="M12 9v5" stroke="#9900FF" stroke-width="2.4" stroke-linecap="round"/>
+      <circle cx="12" cy="17.2" r="1.4" fill="#9900FF"/>
+    </symbol>
+    <symbol id="i-user" viewBox="0 0 24 24" fill="currentColor">
+      <circle cx="12" cy="8" r="4"/>
+      <path d="M4.5 20a7.5 7.5 0 0 1 15 0v1h-15v-1Z"/>
+    </symbol>
+    <symbol id="i-users" viewBox="0 0 24 24" fill="currentColor">
+      <circle cx="9" cy="8" r="3.4"/>
+      <path d="M2.5 19a6.5 6.5 0 0 1 13 0v1h-13v-1Z"/>
+      <circle cx="16.8" cy="9.2" r="2.6"/>
+      <path d="M16.5 13.8a5 5 0 0 1 5 5V20h-4.5v-1a7.4 7.4 0 0 0-1.9-5c.5-.1 1-.2 1.4-.2Z"/>
+    </symbol>
+    <symbol id="i-clock" viewBox="0 0 24 24" fill="currentColor">
+      <path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20Zm1 10.6 3.5 2-1 1.7L11 13.7V7h2v5.6Z"/>
+    </symbol>
+    <symbol id="i-doc" viewBox="0 0 24 24" fill="currentColor">
+      <path d="M4 5a1.5 1.5 0 0 1 1.5-1.5H7v17H5.5A1.5 1.5 0 0 1 4 19V5Zm5-1.5h6.5L20 8v11a1.5 1.5 0 0 1-1.5 1.5H9v-17Zm3 8.5v1.6h5V12h-5Zm0 3.5v1.6h3.5v-1.6H12Z"/>
+    </symbol>
+    <symbol id="i-rec" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+      <circle cx="12" cy="12" r="9"/>
+      <circle cx="12" cy="12" r="4" fill="currentColor" stroke="none"/>
+    </symbol>
+    <symbol id="i-pres" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M3 5h18"/>
+      <rect x="4.5" y="5" width="15" height="10.5" rx="1"/>
+      <path d="M12 15.5V19M8.5 19.5l3.5-4 3.5 4"/>
+    </symbol>
+    <symbol id="i-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+      <path d="m4.5 12.5 5 5 10-11"/>
+    </symbol>
+    <symbol id="i-ban" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+      <circle cx="12" cy="12" r="8.5"/>
+      <path d="M6.2 6.2 17.8 17.8"/>
+    </symbol>
+    <symbol id="i-zzz" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M4 5h6l-6 6h6"/>
+      <path d="M13 4h5l-5 5h5"/>
+      <path d="M10 14h6l-6 6h6"/>
+    </symbol>
+    <symbol id="i-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round">
+      <path d="m6 9 6 6 6-6"/>
+    </symbol>
+    <symbol id="i-flame" viewBox="0 0 24 24" fill="currentColor">
+      <path d="M12.7 2.4c.3 3.1-1.3 4.9-2.8 6.5C8.5 10.4 7 12.1 7 14.5a5 5 0 0 0 10 0c0-2.6-1.6-4.7-3-6.2-.4-.4-.2-1.1.4-1.1 2.2.2 4.6 3.1 4.6 7.1a7 7 0 0 1-14 0c0-4.4 2.9-7.1 5-9.2.9-.9 1.8-1.8 2.7-2.7Z"/>
+    </symbol>
+    <symbol id="i-snow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+      <path d="M12 2v20M2 12h20M4.9 4.9l14.2 14.2M19.1 4.9 4.9 19.1"/>
+    </symbol>
+    <symbol id="i-comment" viewBox="0 0 24 24" fill="currentColor">
+      <path d="M4 5a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H9.5L5 20.2V16H6a2 2 0 0 1-2-2V5Zm4.5 5a1.2 1.2 0 1 0 0-2.4 1.2 1.2 0 0 0 0 2.4Zm3.5 0a1.2 1.2 0 1 0 0-2.4 1.2 1.2 0 0 0 0 2.4Zm3.5 0a1.2 1.2 0 1 0 0-2.4 1.2 1.2 0 0 0 0 2.4Z"/>
+    </symbol>
+    <symbol id="i-pencil" viewBox="0 0 24 24" fill="currentColor">
+      <path d="m16.8 3.6 3.6 3.6L8.2 19.4 3.5 20.5l1.1-4.7L16.8 3.6Z"/>
+    </symbol>
+    <symbol id="i-send" viewBox="0 0 24 24" fill="currentColor">
+      <path d="M3 4.2 21 12 3 19.8l2.5-6.6L14 12l-8.5-1.2L3 4.2Z"/>
+    </symbol>
+    <symbol id="i-trash" viewBox="0 0 24 24" fill="currentColor">
+      <path d="M9 3h6l1 2h4v2H4V5h4l1-2Zm-2 6h10l-1 11a2 2 0 0 1-2 2h-4a2 2 0 0 1-2-2L7 9Z"/>
+    </symbol>
+    <symbol id="i-eye" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M2 12s3.8-6.5 10-6.5S22 12 22 12s-3.8 6.5-10 6.5S2 12 2 12Z"/>
+      <circle cx="12" cy="12" r="3" fill="currentColor"/>
+    </symbol>
+    <symbol id="i-eye-off" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M3 3l18 18M10.6 10.6a2.5 2.5 0 0 0 2.8 2.8M9.4 5.3A10.7 10.7 0 0 1 12 5c6.2 0 10 7 10 7a16.8 16.8 0 0 1-3.3 4.1M6.5 6.8A16.5 16.5 0 0 0 2 12s3.8 7 10 7a10.2 10.2 0 0 0 4.2-.9"/>
+    </symbol>
+    <symbol id="i-link-plus" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M10 13a4.5 4.5 0 0 0 6.4 0l2.6-2.6a4.5 4.5 0 0 0-6.4-6.4L11 5.6"/>
+      <path d="M14 11a4.5 4.5 0 0 0-6.4 0L5 13.6a4.5 4.5 0 0 0 6.4 6.4l1.1-1.1"/>
+      <path d="M18 16v6M15 19h6"/>
+    </symbol>
+    <symbol id="i-chat" viewBox="0 0 24 24" fill="currentColor">
+      <path d="M4 5a2 2 0 0 1 2-2h11a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H8.5L4 19V5Z"/>
+    </symbol>
+    <symbol id="i-list" viewBox="0 0 24 24" fill="currentColor">
+      <path d="M4 5h16v3H4V5Zm0 5.5h16v3H4v-3ZM4 16h16v3H4v-3Z"/>
+    </symbol>
+    <symbol id="i-quiz" viewBox="0 0 24 24" fill="currentColor">
+      <path d="M5 4a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V4Zm7 3a3.2 3.2 0 0 0-3 2.1l1.9.7a1.2 1.2 0 1 1 2.2.7c-.3.5-1 .9-1.5 1.3-.6.5-1 1.2-1 2.2h2c0-.5.2-.8.7-1.2.8-.6 1.8-1.3 1.8-2.9A3.1 3.1 0 0 0 12 7Zm0 10.5a1.2 1.2 0 1 0 0-2.4 1.2 1.2 0 0 0 0 2.4Z"/>
+    </symbol>
+  </svg>
 
-      <div class="flex items-center gap-1 text-white/40">
-        <button id="refresh-btn" onclick="requestTodayData()" title="Обновить данные из CRM и ERP" class="p-2 rounded-lg hover:text-white hover:bg-white/5 transition-colors">
-          <i data-lucide="refresh-cw" class="w-5 h-5"></i>
-        </button>
-        <button onclick="openSettingsModal()" title="Настройки" class="p-2 rounded-lg hover:text-white hover:bg-white/5 transition-colors">
-          <i data-lucide="settings" class="w-5 h-5"></i>
-        </button>
-        <button id="plug-btn" onclick="openUserscriptModal()" title="Юзерскрипт Tampermonkey" class="p-2 rounded-lg hover:text-white hover:bg-white/5 transition-colors">
-          <i data-lucide="plug" class="w-5 h-5"></i>
-        </button>
+  <main class="app-shell">
+    <!-- Top Logo -->
+    <header class="app-header content-inset">
+      <div class="brand-logo" aria-label="квантtouch">
+        <span class="p-out">(</span>
+        <span class="p-in">(</span>
+        <span class="word">квант<strong>touch</strong></span>
+        <span class="p-in">)</span>
+        <span class="p-out">)</span>
       </div>
     </header>
 
-    <!-- Status / Auth Notice Stack -->
-    <div id="status-stack" class="hidden mx-4 mb-6 space-y-2.5"></div>
-
-    <!-- Section Title -->
-    <div class="flex items-center justify-between mb-5 px-4">
-      <div class="flex items-center gap-3.5">
-        <h1 class="text-[22px] font-normal text-white">Предстоящие занятия</h1>
-        <button onclick="openDatePicker()" class="bg-[#E2FA00] text-[#1A002E] text-[15px] font-medium px-3.5 py-[3px] rounded-[7px] leading-tight hover:opacity-90 transition-opacity cursor-pointer" title="Выбрать дату">
-          <span id="date-badge">сегодня</span>
-        </button>
+    <!-- Sub-header: Title + Warning Counters + Help + 3 Action Icons -->
+    <div class="sub-header content-inset">
+      <div class="title-group">
+        <h1 class="page-title">Предстоящие занятия</h1>
+        <div id="header-counters" style="display:inline-flex;align-items:center;gap:8px;"></div>
+        <button class="help-circle" onclick="openHelpModal()" title="Справка о предупреждениях" aria-label="Справка о предупреждениях">?</button>
       </div>
 
-      <div class="relative">
-        <button onclick="openDatePicker()" class="p-2 rounded-lg text-white/35 hover:text-white hover:bg-white/5 transition-colors" title="Выбрать дату">
-          <i data-lucide="calendar" class="w-4 h-4"></i>
+      <div class="header-actions">
+        <button class="icon-btn" onclick="openLinksModal()" title="Открыть стороннюю вкладку" aria-label="Открыть стороннюю вкладку">
+          <svg class="icon icon-action"><use href="#i-tab-add"/></svg>
         </button>
-        <input id="date-picker" type="date" onchange="onDateChange(this.value)" class="sr-only" tabindex="-1">
+        <button id="tickets-btn" class="icon-btn" onclick="openTicketsModal()" title="Обращения" aria-label="Обращения">
+          <svg class="icon icon-action"><use href="#i-ticket"/></svg>
+        </button>
+        <button class="icon-btn" onclick="openSettingsModal()" title="Настройки" aria-label="Настройки">
+          <svg class="icon icon-action"><use href="#i-settings"/></svg>
+        </button>
       </div>
     </div>
 
-    <!-- Lessons List (empty until real data loads via Tampermonkey) -->
-    <div id="lessons-list" class="space-y-4"></div>
+    <!-- Date Selector Row -->
+    <div class="date-row content-inset">
+      <button class="pill-select" onclick="openDatePicker()" aria-label="Выбрать дату">
+        <span id="date-label">сегодня</span>
+        <svg class="icon icon-inline"><use href="#i-chevron"/></svg>
+      </button>
+      <input id="date-picker" type="date" class="date-picker-hidden" onchange="onDateChange(this.value)">
+    </div>
+
+    <!-- Blocking / System Yellow Notices (always visible regardless of lessons) -->
+    <section id="system-notices" class="notices-stack content-inset" aria-live="polite"></section>
+
+    <!-- Main Lessons & Breaks Timeline -->
+    <section id="lessons-container" class="lessons-list" aria-label="Расписание уроков"></section>
   </main>
 
-  <!-- ============================================================== -->
-  <!-- MODAL: LESSON CONTROL                                          -->
-  <!-- ============================================================== -->
-  <div id="lesson-modal" class="fixed inset-0 z-50 hidden items-center justify-center p-4 bg-black/65 backdrop-blur-sm" onclick="if(event.target === this) closeLessonModal()">
-    <div id="modal-card" class="w-full max-w-[560px] rounded-[28px] p-8 shadow-2xl transition-colors">
-      
-      <div class="flex items-center gap-5 mb-5">
-        <svg id="modal-logo-svg" class="lesson-logo-svg" data-course="" data-num="" data-color="#1B012E" width="78" height="64"></svg>
+  <!-- Stacked Blurred Modals Root -->
+  <div id="modal-root"></div>
 
-        <div class="space-y-1.5 min-w-0 flex-1">
-          <div id="modal-student-row" class="flex items-center gap-2 text-[15px]">
-            <i id="modal-type-icon" data-lucide="user" class="w-4 h-4 flex-shrink-0"></i>
-            <span id="modal-student-header" class="truncate"></span>
-          </div>
-          <div id="modal-lesson-title" class="text-[20px] font-semibold leading-snug"></div>
-          <div id="modal-time-row" class="flex items-center gap-2 text-[15px]">
-            <i data-lucide="clock" class="w-4 h-4 flex-shrink-0"></i>
-            <span id="modal-lesson-time"></span>
-          </div>
-        </div>
-      </div>
-
-      <div class="w-full h-[7px] bg-[#140024] rounded-full overflow-hidden mb-3.5">
-        <div id="modal-progress-bar" class="h-full bg-[#9B00FF] rounded-full" style="width: 0%;"></div>
-      </div>
-
-      <div class="flex flex-wrap items-center justify-between gap-2 mb-6">
-        <div id="modal-timer-row" class="flex items-center gap-2 text-[15px]">
-          <i data-lucide="radio" class="w-4 h-4"></i>
-          <span id="modal-timer-text"></span>
-        </div>
-        <div id="modal-flags" class="flex flex-wrap gap-1.5"></div>
-      </div>
-
-      <div class="mb-4">
-        <div id="modal-roster-label" class="text-[16px] font-normal mb-2.5">Список учеников</div>
-        <div id="modal-roster-box" class="border rounded-[18px] p-4 h-[195px] overflow-y-auto roster-scroll space-y-2.5"></div>
-      </div>
-
-      <div class="mb-8 flex flex-wrap items-center justify-between gap-3">
-        <button id="absent-btn" onclick="toggleAbsentStatus()" class="bg-[#8D64AA] hover:bg-[#7B5298] text-white text-[14px] font-normal px-5 py-2 rounded-full transition-colors">
-          <span id="absent-btn-text">Списки отсутствующих поданы</span>
-        </button>
-
-        <div id="modal-ext-links" class="flex items-center gap-3 text-[13px] opacity-75"></div>
-      </div>
-
-      <div class="flex items-center justify-end gap-3">
-        <button id="modal-cancel-btn" type="button" onclick="closeLessonModal()" class="flex items-center gap-2 text-[15px] font-normal border px-5 py-2 rounded-full transition-colors">
-          <i data-lucide="x" class="w-4 h-4"></i>
-          <span>Отменить</span>
-        </button>
-
-        <button type="button" onclick="conductLesson()" class="flex items-center gap-2 text-[15px] font-normal text-white bg-[#9300FF] hover:bg-[#7E00DB] px-6 py-2 rounded-full transition-colors">
-          <i data-lucide="check" class="w-4 h-4"></i>
-          <span>Провести</span>
-        </button>
-      </div>
-
-    </div>
-  </div>
-
-  <!-- ============================================================== -->
-  <!-- MODAL: SETTINGS                                                -->
-  <!-- ============================================================== -->
-  <div id="settings-modal" class="fixed inset-0 z-50 hidden items-center justify-center p-4 bg-black/65 backdrop-blur-sm" onclick="if(event.target === this) closeSettingsModal()">
-    <div class="bg-[#1A002E] border border-white/10 text-white w-full max-w-lg rounded-[24px] p-7 shadow-2xl">
-      <div class="flex items-center justify-between mb-5">
-        <h3 class="text-[18px] font-medium">Настройки автоматизации</h3>
-        <button onclick="closeSettingsModal()" class="text-white/50 hover:text-white">
-          <i data-lucide="x" class="w-5 h-5"></i>
-        </button>
-      </div>
-
-      <div class="space-y-4 text-[14px]">
-        <div>
-          <label class="block text-white/60 mb-1.5">Сокращения курсов (подстрока из ERP => логотип)</label>
-          <textarea id="setting-course-rules" rows="6" class="w-full bg-[#120020] border border-white/15 rounded-xl px-3.5 py-2.5 text-white text-[13px] font-mono focus:outline-none focus:border-[#E2FA00]"></textarea>
-        </div>
-
-        <div>
-          <label class="block text-white/60 mb-1.5">Вебхук Битрикс24</label>
-          <input type="text" id="setting-b24-webhook" placeholder="https://kvantastica.bitrix24.ru/rest/1/.../im.message.add.json" class="w-full bg-[#120020] border border-white/15 rounded-xl px-3.5 py-2.5 text-white placeholder-white/25 focus:outline-none focus:border-[#E2FA00]">
-        </div>
-
-        <div>
-          <label class="block text-white/60 mb-1.5">Комната Контур.Толк</label>
-          <input type="text" id="setting-ktalk-url" placeholder="https://kvantastica.ktalk.ru/room" class="w-full bg-[#120020] border border-white/15 rounded-xl px-3.5 py-2.5 text-white placeholder-white/25 focus:outline-none focus:border-[#E2FA00]">
-        </div>
-
-        <label class="flex items-center justify-between pt-1 cursor-pointer">
-          <span class="text-white/85">Авто-отправка отсутствующих через 5 мин.</span>
-          <input id="setting-auto-absent" type="checkbox" checked class="w-4 h-4 accent-[#9300FF]">
-        </label>
-      </div>
-
-      <div class="mt-6 flex justify-end">
-        <button onclick="saveSettings()" class="bg-[#9300FF] hover:bg-[#7E00DB] text-white font-normal text-[14px] px-5 py-2 rounded-full transition-colors">
-          Сохранить
-        </button>
-      </div>
-    </div>
-  </div>
-
-  <!-- ============================================================== -->
-  <!-- MODAL: USERSCRIPT                                              -->
-  <!-- ============================================================== -->
-  <div id="userscript-modal" class="fixed inset-0 z-50 hidden items-center justify-center p-4 bg-black/65 backdrop-blur-sm" onclick="if(event.target === this) closeUserscriptModal()">
-    <div class="bg-[#1A002E] border border-white/10 text-white w-full max-w-lg rounded-[24px] p-7 shadow-2xl">
-      <div class="flex items-center justify-between mb-4">
-        <h3 class="text-[18px] font-medium">Tampermonkey мост</h3>
-        <button onclick="closeUserscriptModal()" class="text-white/50 hover:text-white">
-          <i data-lucide="x" class="w-5 h-5"></i>
-        </button>
-      </div>
-
-      <p id="userscript-status-text" class="text-[14px] text-white/70 mb-6 leading-relaxed">
-        Скрипт связывает этот сайт с AlfaCRM, ERP и Контур.Толком напрямую из твоего браузера.
-      </p>
-
-      <div class="flex justify-end">
-        <a href="kvanttouch.user.js" class="bg-[#9300FF] hover:bg-[#7E00DB] text-white text-[14px] px-5 py-2.5 rounded-full transition-colors">
-          Установить / Обновить kvanttouch.user.js
-        </a>
-      </div>
-    </div>
-  </div>
-
-  <script>
-    // =========================================================================
-    // 1. SETTINGS & COURSE ABBREVIATION RULES
-    // =========================================================================
-    const DEFAULT_COURSE_RULES_TEXT = [
-      'High Online => HIGH',
-      'Middle Online => MIDDLE',
-      'Junior Online => JUNIOR',
-      'Senior Online => SENIOR',
-      'Графический дизайн => ДИЗАЙН',
-      'Нейросети => НЕЙРО',
-      'Python => PYTHON',
-      'Roblox => ROBLOX',
-      'Scratch => SCRATCH',
-      'Unity => UNITY'
-    ].join('\n');
-
-    function loadCourseRulesText() {
-      return localStorage.getItem('kvant_course_rules') || DEFAULT_COURSE_RULES_TEXT;
-    }
-
-    function parseCourseRules() {
-      const text = loadCourseRulesText();
-      return text
-        .split('\n')
-        .map((line) => line.trim())
-        .filter((line) => line.includes('=>'))
-        .map((line) => {
-          const [pattern, code] = line.split('=>').map((s) => s.trim());
-          return { pattern, code: code.toUpperCase() };
-        })
-        .filter((r) => r.pattern && r.code);
-    }
-
-    function loadSettingsToForm() {
-      document.getElementById('setting-course-rules').value = loadCourseRulesText();
-      document.getElementById('setting-b24-webhook').value = localStorage.getItem('kvant_b24_webhook') || '';
-      document.getElementById('setting-ktalk-url').value = localStorage.getItem('kvant_ktalk_url') || '';
-      const auto = localStorage.getItem('kvant_auto_absent');
-      document.getElementById('setting-auto-absent').checked = auto === null ? true : auto === 'true';
-    }
-    loadSettingsToForm();
-
-    // =========================================================================
-    // 2. FONT-ACCURATE BLOCKY SVG LOGO ENGINE
-    // =========================================================================
-    const measureCanvas = document.createElement('canvas');
-    const measureCtx = measureCanvas.getContext('2d');
-    let blockyReady = false;
-
-    function measureInkBox(str, fontSize) {
-      measureCtx.font = `${fontSize}px Blocky, sans-serif`;
-      const m = measureCtx.measureText(str);
-      return {
-        width: m.actualBoundingBoxLeft + m.actualBoundingBoxRight,
-        height: m.actualBoundingBoxAscent + m.actualBoundingBoxDescent,
-        left: m.actualBoundingBoxLeft,
-        ascent: m.actualBoundingBoxAscent
-      };
-    }
-
-    function renderBlockyLogo(svgEl) {
-      const course = (svgEl.dataset.course || '').toUpperCase();
-      const num = svgEl.dataset.num || '';
-      const color = svgEl.dataset.color || '#FFFFFF';
-      const targetWidth = 78;
-      const gap = 3;
-      const ns = 'http://www.w3.org/2000/svg';
-
-      svgEl.innerHTML = '';
-      if (!course || !num) return;
-
-      const m1 = measureInkBox(course, 100);
-      const m2 = measureInkBox(num, 100);
-      if (m1.width <= 0 || m2.width <= 0) return;
-
-      let fs1 = 100 * (targetWidth / m1.width);
-      let fs2 = 100 * (targetWidth / m2.width);
-
-      let ink1 = measureInkBox(course, fs1);
-      let ink2 = measureInkBox(num, fs2);
-      if (ink1.width > 0) {
-        fs1 = fs1 * (targetWidth / ink1.width);
-        ink1 = measureInkBox(course, fs1);
-      }
-      if (ink2.width > 0) {
-        fs2 = fs2 * (targetWidth / ink2.width);
-        ink2 = measureInkBox(num, fs2);
-      }
-
-      const createText = (str, fs, x, y) => {
-        const t = document.createElementNS(ns, 'text');
-        t.setAttribute('font-family', 'Blocky');
-        t.setAttribute('font-size', fs.toFixed(2));
-        t.setAttribute('fill', color);
-        t.setAttribute('x', x.toFixed(2));
-        t.setAttribute('y', y.toFixed(2));
-        t.textContent = str;
-        svgEl.appendChild(t);
-      };
-
-      createText(course, fs1, ink1.left, ink1.ascent);
-      createText(num, fs2, ink2.left, ink1.height + gap + ink2.ascent);
-
-      const totalHeight = ink1.height + gap + ink2.height;
-      svgEl.setAttribute('viewBox', `0 0 ${targetWidth} ${totalHeight.toFixed(2)}`);
-      svgEl.setAttribute('preserveAspectRatio', 'xMinYMin meet');
-      svgEl.setAttribute('width', targetWidth);
-      svgEl.setAttribute('height', totalHeight.toFixed(2));
-      svgEl.style.width = targetWidth + 'px';
-      svgEl.style.height = totalHeight.toFixed(2) + 'px';
-    }
-
-    function renderAllLogos() {
-      if (!blockyReady) return;
-      document.querySelectorAll('.lesson-logo-svg').forEach(renderBlockyLogo);
-    }
-
-    (async function initFonts() {
-      try {
-        await document.fonts.load('100px Blocky');
-      } catch (e) {}
-      await document.fonts.ready;
-      blockyReady = true;
-      renderAllLogos();
-    })();
-
-    // =========================================================================
-    // 3. DATA MODEL, CLEANING, MATCHING & MERGING (CRM + ERP)
-    // =========================================================================
-    function getTodayISO() {
-      const d = new Date();
-      const pad = (n) => String(n).padStart(2, '0');
-      return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
-    }
-
-    let selectedDate = getTodayISO();
-    document.getElementById('date-picker').value = selectedDate;
-
-    function timeToMinutes(hhmm) {
-      if (!hhmm || !hhmm.includes(':')) return 0;
-      const [h, m] = hhmm.split(':').map(Number);
-      return h * 60 + m;
-    }
-
-    /**
-     * Extracts clean group/student identity for matching CRM <-> ERP:
-     * - Strips ERP suffixes after // or \\ or / (e.g. "Кулакова София // индив // ...")
-     * - Strips trailing group size like "(6)" (e.g. "Gr.High Online #397 (6)")
-     * - Strips "gr.", "sub.", "гр.", "группа"
-     */
-    function extractMatchTokens(str) {
-      let clean = (str || '')
-        .split(/\/\/|\\\\|\//)[0]
-        .replace(/\(\d+\)\s*$/g, '')
-        .replace(/^(gr\.?|sub\.?|гр\.?|группа)\s*/i, '')
-        .toLowerCase()
-        .replace(/[^\p{L}\p{N}#]+/gu, ' ')
-        .trim();
-
-      return {
-        clean,
-        tokens: clean ? clean.split(/\s+/) : []
-      };
-    }
-
-    function isSameEntity(crmName, erpGroupName) {
-      const a = extractMatchTokens(crmName);
-      const b = extractMatchTokens(erpGroupName);
-      if (!a.clean || !b.clean) return false;
-      if (a.clean === b.clean) return true;
-      if (a.clean.includes(b.clean) || b.clean.includes(a.clean)) return true;
-
-      // Individual students: CRM "Уварова Анна Владимировна" vs ERP "Уварова Анна"
-      if (b.tokens.length >= 2 && a.tokens.length >= 2) {
-        const bInA = b.tokens.every((t) => a.tokens.includes(t));
-        const aInB = a.tokens.every((t) => b.tokens.includes(t));
-        if (bInA || aInB) return true;
-      }
-      return false;
-    }
-
-    function extractCourseBadge(erp) {
-      if (!erp) return 'НЕТ ERP';
-      const rules = parseCourseRules();
-      const src = `${erp.courseTitle || ''} ${erp.lessonTitle || ''}`.toLowerCase();
-
-      for (const r of rules) {
-        if (src.includes(r.pattern.toLowerCase())) {
-          return r.code;
-        }
-      }
-
-      const firstWord = (erp.courseTitle || erp.lessonTitle || 'УРОК')
-        .replace(/^(отработка|курс)\s+/i, '')
-        .trim()
-        .split(/\s+/)[0]
-        .toUpperCase();
-      return firstWord.slice(0, 8) || 'УРОК';
-    }
-
-    /**
-     * Cleans ERP lesson title per user spec:
-     * - Removes "(83 из 120)"
-     * - Removes course name prefixes ("High Online.", "Middle Online.", etc.)
-     * - Removes "Урок №22." / "Урок 22." while keeping "Модуль 3." and the topic
-     */
-    function cleanErpLessonTitle(erp) {
-      if (!erp) return null;
-      let t = (erp.lessonTitle || '').trim();
-      if (!t) return erp.courseTitle || 'Без названия';
-
-      // Strip leading "(83 из 120)"
-      t = t.replace(/^\(\s*\d+\s+из\s+\d+\s*\)\s*/i, '');
-
-      // Strip "Отработка " prefix if present before course name
-      t = t.replace(/^Отработка\s+/i, '');
-
-      // Strip course name prefixes (configured rules + courseTitle base)
-      const rules = parseCourseRules();
-      const prefixes = rules.map((r) => r.pattern);
-      if (erp.courseTitle) {
-        const baseCourse = erp.courseTitle
-          .replace(/\s*(Квантастика|Онлайн\s*КК|Онлайн)\s*$/i, '')
-          .trim();
-        if (baseCourse) prefixes.unshift(baseCourse);
-        prefixes.unshift(erp.courseTitle);
-      }
-
-      for (const p of prefixes) {
-        if (!p) continue;
-        const escaped = p.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-        const re = new RegExp(`^${escaped}[\\s.:,-]*`, 'i');
-        t = t.replace(re, '');
-      }
-
-      // Strip "Урок №22." / "Урок 22." anywhere (preserving "Модуль 3." before it)
-      t = t.replace(/Урок\s*№?\s*\d+\s*[.:,-]*\s*/gi, '');
-
-      t = t.replace(/^\s*[.:,-]+\s*/, '').trim();
-      return t || erp.lessonTitle;
-    }
-
-    function parseErpDateStr(item) {
-      if (item.date_start && item.date_start.length >= 16) {
-        return {
-          date: item.date_start.slice(0, 10),
-          time: item.date_start.slice(11, 16)
-        };
-      }
-      if (item.Day && item.Time) {
-        const [dd, mm, yyyy] = item.Day.split('.');
-        return { date: `${yyyy}-${mm}-${dd}`, time: item.Time.slice(0, 5) };
-      }
-      return { date: '', time: '' };
-    }
-
-    function mergeCrmAndErp(crmCollection, erpStudyList, erpArchiveList, dateStr) {
-      const todayISO = getTodayISO();
-      const isViewingToday = dateStr === todayISO;
-
-      // 1. Parse CRM items for target date
-      const crmItems = (crmCollection || [])
-        .filter((c) => c.date === dateStr)
-        .map((c) => {
-          const startTime = (c.start || '').slice(11, 16);
-          const endTime = (c.end || '').slice(11, 16);
-          const customersObj = c.customers || {};
-          const students = Object.entries(customersObj).map(([id, name]) => ({
-            id,
-            name,
-            present: true,
-            coins: 0
-          }));
-          return {
-            crmId: String(c.id),
-            type: String(c.type) === '2' ? 'group' : 'individual',
-            crmStatus: String(c.status),
-            title: c.title || '',
-            subject: c.subject || '',
-            startTime,
-            endTime,
-            startMinutes: timeToMinutes(startTime),
-            endMinutes: timeToMinutes(endTime),
-            students,
-            topic: c.topic || '',
-            note: c.note || ''
-          };
-        });
-
-      // 2. Collect ERP items:
-      //    - All items from study + archive for dateStr
-      //    - PLUS when viewing today, any unclosed/active items in /study from earlier dates (stale junk in ERP)
-      const erpMap = new Map();
-      const registerErp = (e, fromArchive) => {
-        const parsed = parseErpDateStr(e);
-        if (!parsed.date) return;
-
-        const isTargetDate = parsed.date === dateStr;
-        const isStaleActive = isViewingToday && !fromArchive && parsed.date < dateStr;
-        if (!isTargetDate && !isStaleActive) return;
-
-        const key = String(e.scheduleId || e.id);
-        if (!erpMap.has(key) || fromArchive) {
-          erpMap.set(key, {
-            erpId: String(e.id),
-            scheduleId: String(e.scheduleId || e.id),
-            url: e.url ? `https://erp.kvantastica.ru${e.url}` : `https://erp.kvantastica.ru/admin/teacher-study/${e.scheduleId || e.id}`,
-            lifecycleState: e.lifecycleState || (fromArchive ? 'completed' : 'scheduled'),
-            lifecycleLabel: e.lifecycleLabel || '',
-            groupTitle: e.groupTitle || '',
-            courseTitle: e.courseTitle || '',
-            lessonTitle: e.lessonTitle || '',
-            current: e.current,
-            max: e.max,
-            date: parsed.date,
-            isStaleDate: isStaleActive,
-            startTime: parsed.time,
-            startMinutes: timeToMinutes(parsed.time),
-            studentsCount: e.students || 0,
-            meet: e.meet || ''
-          });
-        }
-      };
-
-      (erpStudyList || []).forEach((e) => registerErp(e, false));
-      (erpArchiveList || []).forEach((e) => registerErp(e, true));
-
-      const erpItems = Array.from(erpMap.values());
-      const usedErpIds = new Set();
-      const merged = [];
-
-      // 3. Match CRM -> ERP (preferring same date first, then closest time)
-      for (const crm of crmItems) {
-        let bestErp = null;
-        let bestDiff = Infinity;
-
-        for (const erp of erpItems) {
-          if (usedErpIds.has(erp.scheduleId)) continue;
-          if (erp.date !== dateStr) continue;
-
-          if (isSameEntity(crm.title, erp.groupTitle)) {
-            const diff = Math.abs(crm.startMinutes - erp.startMinutes);
-            if (diff < bestDiff) {
-              bestDiff = diff;
-              bestErp = erp;
-            }
-          }
-        }
-
-        if (bestErp) {
-          usedErpIds.add(bestErp.scheduleId);
-          const timeMismatch = Math.abs(crm.startMinutes - bestErp.startMinutes) > 5;
-          merged.push({
-            id: `crm-${crm.crmId}`,
-            crm,
-            erp: bestErp,
-            type: crm.type,
-            headerName: crm.title || bestErp.groupTitle,
-            courseBadge: extractCourseBadge(bestErp),
-            lessonNum: bestErp.current != null ? String(bestErp.current).padStart(2, '0') : '—',
-            lessonTitle: cleanErpLessonTitle(bestErp),
-            startTime: crm.startTime,
-            endTime: crm.endTime,
-            startMinutes: crm.startMinutes,
-            endMinutes: crm.endMinutes,
-            students: crm.students,
-            flags: {
-              missingInErp: false,
-              missingInCrm: false,
-              timeMismatch,
-              erpTime: timeMismatch ? bestErp.startTime : null,
-              canceled: crm.crmStatus === '2',
-              conducted: crm.crmStatus === '3'
-            }
-          });
-        } else {
-          merged.push({
-            id: `crm-${crm.crmId}`,
-            crm,
-            erp: null,
-            type: crm.type,
-            headerName: crm.title,
-            courseBadge: 'НЕТ',
-            lessonNum: 'ERP',
-            lessonTitle: crm.crmStatus === '2' ? (crm.note || 'Урок отменён') : (crm.topic || 'Нет урока в ERP'),
-            startTime: crm.startTime,
-            endTime: crm.endTime,
-            startMinutes: crm.startMinutes,
-            endMinutes: crm.endMinutes,
-            students: crm.students,
-            flags: {
-              missingInErp: true,
-              missingInCrm: false,
-              timeMismatch: false,
-              canceled: crm.crmStatus === '2',
-              conducted: crm.crmStatus === '3'
-            }
-          });
-        }
-      }
-
-      // 4. Add remaining unmatched ERP lessons (junk / phantom lessons in ERP)
-      for (const erp of erpItems) {
-        if (usedErpIds.has(erp.scheduleId)) continue;
-        const endMinutes = erp.startMinutes + 60;
-        const pad = (n) => String(n).padStart(2, '0');
-        const endTime = `${pad(Math.floor(endMinutes / 60) % 24)}:${pad(endMinutes % 60)}`;
-        const shortDate = erp.date.split('-').reverse().slice(0, 2).join('.');
-
-        merged.push({
-          id: `erp-${erp.scheduleId}`,
-          crm: null,
-          erp,
-          type: erp.studentsCount > 1 ? 'group' : 'individual',
-          headerName: erp.groupTitle || 'Группа не указана',
-          courseBadge: extractCourseBadge(erp),
-          lessonNum: erp.current != null ? String(erp.current).padStart(2, '0') : '—',
-          lessonTitle: cleanErpLessonTitle(erp),
-          startTime: erp.startTime,
-          endTime,
-          startMinutes: erp.isStaleDate ? -1 : erp.startMinutes,
-          endMinutes,
-          students: [],
-          flags: {
-            missingInErp: false,
-            missingInCrm: true,
-            staleDate: erp.isStaleDate ? shortDate : null,
-            timeMismatch: false,
-            canceled: false,
-            conducted: erp.lifecycleState === 'completed'
-          }
-        });
-      }
-
-      // 5. Sort chronologically (stale junk from previous days on top, then by time)
-      merged.sort((a, b) => a.startMinutes - b.startMinutes);
-
-      // 6. Visual state assignment
-      const now = new Date();
-      const nowMinutes = now.getHours() * 60 + now.getMinutes();
-
-      let activeAssigned = false;
-      if (isViewingToday) {
-        for (const item of merged) {
-          if (item.flags.conducted || item.flags.canceled || item.flags.missingInCrm) continue;
-          const inProgress = nowMinutes >= item.startMinutes && nowMinutes <= item.endMinutes;
-          const readyInErp = item.erp && item.erp.lifecycleState === 'attention';
-          if (inProgress || readyInErp) {
-            item.visualState = 'active';
-            activeAssigned = true;
-            break;
-          }
-        }
-        if (!activeAssigned) {
-          for (const item of merged) {
-            if (item.flags.conducted || item.flags.canceled || item.flags.missingInCrm) continue;
-            if (item.endMinutes >= nowMinutes) {
-              item.visualState = 'active';
-              activeAssigned = true;
-              break;
-            }
-          }
-        }
-      }
-
-      for (const item of merged) {
-        if (item.visualState === 'active') continue;
-        if (item.flags.conducted || item.flags.canceled) {
-          item.visualState = 'past';
-        } else {
-          item.visualState = 'upcoming';
-        }
-      }
-
-      return merged;
-    }
-
-    let currentLessons = [];
-    let activeModalLesson = null;
-
-    // =========================================================================
-    // 4. RENDERING LESSONS LIST & MODALS
-    // =========================================================================
-    function getActiveTimerInfo(lesson) {
-      if (selectedDate !== getTodayISO()) {
-        return { text: `${lesson.startTime} — ${lesson.endTime}`, progress: 0 };
-      }
-      const now = new Date();
-      const nowMin = now.getHours() * 60 + now.getMinutes();
-
-      if (nowMin >= lesson.startMinutes && nowMin <= lesson.endMinutes) {
-        const rem = Math.max(0, lesson.endMinutes - nowMin);
-        const dur = Math.max(1, lesson.endMinutes - lesson.startMinutes);
-        const pct = Math.min(100, Math.max(4, Math.round(((nowMin - lesson.startMinutes) / dur) * 100)));
-        return { text: `Осталось ${rem} мин.`, progress: pct };
-      }
-      if (nowMin < lesson.startMinutes) {
-        const wait = lesson.startMinutes - nowMin;
-        const text = wait >= 60
-          ? `Через ${Math.floor(wait / 60)} ч ${wait % 60} мин.`
-          : `Через ${wait} мин.`;
-        return { text, progress: 8 };
-      }
-      const over = nowMin - lesson.endMinutes;
-      return { text: `Идёт (+${over} мин.)`, progress: 100 };
-    }
-
-    function renderFlagsHtml(flags, isLightCard) {
-      const tags = [];
-      const softTag = isLightCard
-        ? 'bg-[#E8DCFA] text-[#1B012E]'
-        : 'bg-white/10 text-white/90';
-
-      if (flags.timeMismatch) {
-        tags.push(`<span class="px-2.5 py-0.5 rounded-md text-[11.5px] font-medium bg-[#E2FA00] text-[#1A002E]">Время ERP: ${flags.erpTime}</span>`);
-      }
-      if (flags.missingInCrm) {
-        const label = flags.staleDate ? `Нет в CRM · ${flags.staleDate}` : 'Нет в CRM';
-        tags.push(`<span class="px-2.5 py-0.5 rounded-md text-[11.5px] font-medium ${softTag}">${label}</span>`);
-      }
-      return tags.join('');
-    }
-
-    function escapeHtml(str) {
-      return (str || '').replace(/[&<>"']/g, (ch) => ({
-        '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
-      }[ch]));
-    }
-
-    function renderLessons(lessons) {
-      currentLessons = lessons;
-      const container = document.getElementById('lessons-list');
-
-      if (!lessons || lessons.length === 0) {
-        container.innerHTML = '';
-        return;
-      }
-
-      const parts = [];
-
-      lessons.forEach((lesson, idx) => {
-        // Skip break dividers before/after stale ERP-only junk cards
-        if (idx > 0 && !lesson.flags?.missingInCrm && !lessons[idx - 1].flags?.missingInCrm) {
-          const prev = lessons[idx - 1];
-          const gapMin = lesson.startMinutes - prev.endMinutes;
-          if (gapMin >= 15) {
-            parts.push(`
-              <div class="flex items-center justify-center gap-4 py-1.5 text-[15px] text-white/45">
-                <div class="h-[1px] w-36 bg-white/15"></div>
-                <span>${gapMin} мин.</span>
-                <div class="h-[1px] w-36 bg-white/15"></div>
-              </div>
-            `);
-          }
-        }
-
-        const typeIcon = lesson.type === 'group' ? 'users' : 'user';
-        const flagsHtml = renderFlagsHtml(lesson.flags || {}, lesson.visualState === 'active');
-
-        if (lesson.flags?.missingInCrm) {
-          parts.push(`
-            <article onclick="openLessonModalById('${lesson.id}')" class="mx-4 bg-[#21043A] border border-dashed border-[#8B6CA6]/55 rounded-[18px] px-7 py-4 flex items-center justify-between gap-4 cursor-pointer hover:bg-[#2A0646] transition-colors">
-              <div class="flex items-center gap-6 min-w-0">
-                <svg class="lesson-logo-svg" data-course="${escapeHtml(lesson.courseBadge)}" data-num="${escapeHtml(lesson.lessonNum)}" data-color="#CBB5E0" width="78" height="64"></svg>
-                <div class="space-y-1.5 min-w-0">
-                  <div class="flex flex-wrap items-center gap-2 text-[15px] text-[#A488BE]">
-                    <i data-lucide="${typeIcon}" class="w-4 h-4 flex-shrink-0"></i>
-                    <span class="truncate">${escapeHtml(lesson.headerName)}</span>
-                    ${flagsHtml}
-                  </div>
-                  <div class="text-[18px] font-medium text-white/90 leading-snug">
-                    ${escapeHtml(lesson.lessonTitle)}
-                  </div>
-                  <div class="flex items-center gap-2 text-[14px] text-[#8B6CA6]">
-                    <i data-lucide="clock" class="w-4 h-4 flex-shrink-0"></i>
-                    <span>${lesson.flags.staleDate ? `${lesson.flags.staleDate} в ` : ''}${escapeHtml(lesson.startTime)}</span>
-                  </div>
-                </div>
-              </div>
-            </article>
-          `);
-        } else if (lesson.visualState === 'active') {
-          const timerInfo = getActiveTimerInfo(lesson);
-          parts.push(`
-            <article onclick="openLessonModalById('${lesson.id}')" class="mx-0 bg-white text-[#1B012E] rounded-[18px] px-8 pt-6 pb-3.5 cursor-pointer shadow-xl">
-              <div class="flex items-end justify-between mb-4 gap-4">
-                <div class="flex items-center gap-6 min-w-0">
-                  <svg class="lesson-logo-svg" data-course="${escapeHtml(lesson.courseBadge)}" data-num="${escapeHtml(lesson.lessonNum)}" data-color="#1B012E" width="78" height="64"></svg>
-                  <div class="space-y-1.5 min-w-0">
-                    <div class="flex flex-wrap items-center gap-2 text-[15px] text-[#614B75]">
-                      <i data-lucide="${typeIcon}" class="w-4 h-4 flex-shrink-0"></i>
-                      <span class="truncate">${escapeHtml(lesson.headerName)}</span>
-                      ${flagsHtml}
-                    </div>
-                    <div class="text-[20px] font-semibold text-[#1B012E] leading-snug">
-                      ${escapeHtml(lesson.lessonTitle)}
-                    </div>
-                    <div class="flex items-center gap-2 text-[15px] text-[#4C3661]">
-                      <i data-lucide="clock" class="w-4 h-4 flex-shrink-0"></i>
-                      <span>${escapeHtml(lesson.startTime)} — ${escapeHtml(lesson.endTime)}</span>
-                    </div>
-                  </div>
-                </div>
-                <div class="flex items-center gap-2 text-[16px] font-normal text-[#1B012E] pb-[2px] flex-shrink-0">
-                  <i data-lucide="radio" class="w-5 h-5 text-[#4B3461]"></i>
-                  <span>${escapeHtml(timerInfo.text)}</span>
-                </div>
-              </div>
-              <div class="w-full h-[7px] bg-[#140024] rounded-full overflow-hidden">
-                <div class="h-full bg-[#9B00FF] rounded-full" style="width: ${timerInfo.progress}%;"></div>
-              </div>
-            </article>
-          `);
-        } else if (lesson.visualState === 'past') {
-          const statusLabel = lesson.flags?.canceled ? 'Отменён' : 'Проведён';
-          const statusIcon = lesson.flags?.canceled ? 'x' : 'check';
-          parts.push(`
-            <article onclick="openLessonModalById('${lesson.id}')" class="mx-4 bg-[#280644] rounded-[18px] px-7 py-5 flex items-end justify-between gap-4 cursor-pointer hover:bg-[#310852] transition-colors">
-              <div class="flex items-center gap-6 min-w-0">
-                <svg class="lesson-logo-svg" data-course="${escapeHtml(lesson.courseBadge)}" data-num="${escapeHtml(lesson.lessonNum)}" data-color="#8B6CA6" width="78" height="64"></svg>
-                <div class="space-y-1.5 min-w-0">
-                  <div class="flex flex-wrap items-center gap-2 text-[15px] text-[#8B6CA6]">
-                    <i data-lucide="${typeIcon}" class="w-4 h-4 flex-shrink-0"></i>
-                    <span class="truncate">${escapeHtml(lesson.headerName)}</span>
-                    ${flagsHtml}
-                  </div>
-                  <div class="text-[19px] font-medium text-[#A488BE] leading-snug">
-                    ${escapeHtml(lesson.lessonTitle)}
-                  </div>
-                  <div class="flex items-center gap-2 text-[15px] text-[#8B6CA6]">
-                    <i data-lucide="clock" class="w-4 h-4 flex-shrink-0"></i>
-                    <span>${escapeHtml(lesson.startTime)} — ${escapeHtml(lesson.endTime)}</span>
-                  </div>
-                </div>
-              </div>
-              <div class="flex items-center gap-2 text-[16px] text-white/85 pb-[2px] flex-shrink-0">
-                <i data-lucide="${statusIcon}" class="w-5 h-5"></i>
-                <span>${statusLabel}</span>
-              </div>
-            </article>
-          `);
-        } else {
-          parts.push(`
-            <article onclick="openLessonModalById('${lesson.id}')" class="mx-4 bg-[#4B0480] rounded-[18px] px-7 py-5 flex items-center justify-between gap-4 cursor-pointer hover:bg-[#570694] transition-colors">
-              <div class="flex items-center gap-6 min-w-0">
-                <svg class="lesson-logo-svg" data-course="${escapeHtml(lesson.courseBadge)}" data-num="${escapeHtml(lesson.lessonNum)}" data-color="#FFFFFF" width="78" height="64"></svg>
-                <div class="space-y-1.5 min-w-0">
-                  <div class="flex flex-wrap items-center gap-2 text-[15px] text-white/85">
-                    <i data-lucide="${typeIcon}" class="w-4 h-4 flex-shrink-0"></i>
-                    <span class="truncate">${escapeHtml(lesson.headerName)}</span>
-                    ${flagsHtml}
-                  </div>
-                  <div class="text-[19px] font-semibold text-white leading-snug">
-                    ${escapeHtml(lesson.lessonTitle)}
-                  </div>
-                  <div class="flex items-center gap-2 text-[15px] text-white/80">
-                    <i data-lucide="clock" class="w-4 h-4 flex-shrink-0"></i>
-                    <span>${escapeHtml(lesson.startTime)} — ${escapeHtml(lesson.endTime)}</span>
-                  </div>
-                </div>
-              </div>
-            </article>
-          `);
-        }
-      });
-
-      container.innerHTML = parts.join('');
-      lucide.createIcons();
-      renderAllLogos();
-    }
-
-    const modalThemes = {
-      past: {
-        cardBg: '#280644',
-        textPrimary: '#E2D9EC',
-        textMuted: '#A488BE',
-        logoColor: '#8B6CA6',
-        rosterBorder: 'rgba(164, 136, 190, 0.35)',
-        coinBg: 'rgba(255, 255, 255, 0.08)',
-        coinText: '#E2D9EC',
-        cancelClass: 'text-[#CBB5E0] border-[#8B6CA6]/60 hover:bg-white/10'
-      },
-      active: {
-        cardBg: '#F4EDFF',
-        textPrimary: '#1B012E',
-        textMuted: '#4C3661',
-        logoColor: '#1B012E',
-        rosterBorder: 'rgba(167, 139, 250, 0.7)',
-        coinBg: '#E8DCFA',
-        coinText: '#1B012E',
-        cancelClass: 'text-[#8E00F5] border-[#8E00F5]/60 hover:bg-[#8E00F5]/10'
-      },
-      upcoming: {
-        cardBg: '#4B0480',
-        textPrimary: '#FFFFFF',
-        textMuted: 'rgba(255, 255, 255, 0.8)',
-        logoColor: '#FFFFFF',
-        rosterBorder: 'rgba(255, 255, 255, 0.3)',
-        coinBg: 'rgba(255, 255, 255, 0.14)',
-        coinText: '#FFFFFF',
-        cancelClass: 'text-white border-white/40 hover:bg-white/10'
-      },
-      junk: {
-        cardBg: '#280644',
-        textPrimary: '#FFFFFF',
-        textMuted: '#A488BE',
-        logoColor: '#CBB5E0',
-        rosterBorder: 'rgba(164, 136, 190, 0.35)',
-        coinBg: 'rgba(255, 255, 255, 0.08)',
-        coinText: '#FFFFFF',
-        cancelClass: 'text-[#CBB5E0] border-[#8B6CA6]/60 hover:bg-white/10'
-      }
-    };
-
-    function openLessonModalById(id) {
-      const lesson = currentLessons.find((l) => l.id === id);
-      if (!lesson) return;
-      activeModalLesson = lesson;
-
-      const themeKey = lesson.flags?.missingInCrm ? 'junk' : lesson.visualState;
-      const t = modalThemes[themeKey] || modalThemes.active;
-      const card = document.getElementById('modal-card');
-      card.style.backgroundColor = t.cardBg;
-      card.style.color = t.textPrimary;
-
-      const modalSvg = document.getElementById('modal-logo-svg');
-      modalSvg.dataset.course = lesson.courseBadge;
-      modalSvg.dataset.num = lesson.lessonNum;
-      modalSvg.dataset.color = t.logoColor;
-
-      document.getElementById('modal-student-row').style.color = t.textMuted;
-      document.getElementById('modal-time-row').style.color = t.textMuted;
-      document.getElementById('modal-timer-row').style.color = t.textPrimary;
-      document.getElementById('modal-roster-label').style.color = t.textPrimary;
-      document.getElementById('modal-roster-box').style.borderColor = t.rosterBorder;
-
-      const cancelBtn = document.getElementById('modal-cancel-btn');
-      cancelBtn.className = `flex items-center gap-2 text-[15px] font-normal border px-5 py-2 rounded-full transition-colors ${t.cancelClass}`;
-
-      document.getElementById('modal-student-header').innerText = lesson.headerName;
-      document.getElementById('modal-lesson-title').innerText = lesson.lessonTitle;
-      document.getElementById('modal-lesson-time').innerText = lesson.flags?.missingInCrm
-        ? `${lesson.flags.staleDate ? lesson.flags.staleDate + ' · ' : ''}${lesson.startTime}`
-        : `${lesson.startTime} — ${lesson.endTime}`;
-
-      const typeIconEl = document.getElementById('modal-type-icon');
-      typeIconEl.setAttribute('data-lucide', lesson.type === 'group' ? 'users' : 'user');
-
-      if (lesson.flags?.missingInCrm) {
-        document.getElementById('modal-timer-text').innerText = 'Урок есть в ERP, но отсутствует в CRM';
-        document.getElementById('modal-progress-bar').style.width = '0%';
-      } else if (lesson.visualState === 'active') {
-        const info = getActiveTimerInfo(lesson);
-        document.getElementById('modal-timer-text').innerText = info.text;
-        document.getElementById('modal-progress-bar').style.width = `${info.progress}%`;
-      } else if (lesson.flags?.canceled) {
-        document.getElementById('modal-timer-text').innerText = lesson.crm?.note ? `Отменён: ${lesson.crm.note}` : 'Урок отменён';
-        document.getElementById('modal-progress-bar').style.width = '0%';
-      } else if (lesson.flags?.conducted) {
-        document.getElementById('modal-timer-text').innerText = 'Урок проведён';
-        document.getElementById('modal-progress-bar').style.width = '100%';
-      } else {
-        document.getElementById('modal-timer-text').innerText = `Запланирован на ${lesson.startTime}`;
-        document.getElementById('modal-progress-bar').style.width = '0%';
-      }
-
-      document.getElementById('modal-flags').innerHTML = renderFlagsHtml(lesson.flags || {}, lesson.visualState === 'active');
-
-      const rosterBox = document.getElementById('modal-roster-box');
-      if (!lesson.students || lesson.students.length === 0) {
-        rosterBox.innerHTML = `<div class="h-full flex items-center justify-center text-[14px] opacity-60">Нет списка учеников в CRM</div>`;
-      } else {
-        rosterBox.innerHTML = lesson.students.map((st, sIdx) => `
-          <div class="flex items-center justify-between py-1 px-1">
-            <div class="flex items-center gap-2.5 text-[16px] min-w-0">
-              <i data-lucide="user" class="w-4 h-4 opacity-70 flex-shrink-0"></i>
-              <span class="truncate">${escapeHtml(st.name)}</span>
-            </div>
-            <div class="flex items-center gap-4 flex-shrink-0">
-              <div style="background:${t.coinBg};color:${t.coinText}" class="flex items-center gap-1.5 text-[14px] px-2.5 py-0.5 rounded-lg">
-                <button type="button" onclick="adjustStudentCoins(${sIdx}, -1)" class="hover:opacity-70 px-1 font-bold">-</button>
-                <span id="coins-st-${sIdx}" class="font-semibold min-w-[20px] text-center">${st.coins}</span>
-                <button type="button" onclick="adjustStudentCoins(${sIdx}, 1)" class="hover:opacity-70 px-1 font-bold">+</button>
-              </div>
-              <label class="relative flex items-center cursor-pointer">
-                <input type="checkbox" ${st.present ? 'checked' : ''} onchange="toggleStudentPresent(${sIdx}, this.checked)" class="sr-only peer">
-                <div class="w-[22px] h-[22px] rounded-[6px] border-2 border-[#9300FF] peer-checked:bg-[#9300FF] transition-colors"></div>
-              </label>
-            </div>
-          </div>
-        `).join('');
-      }
-
-      const links = [];
-      if (lesson.erp?.url) {
-        links.push(`<a href="${lesson.erp.url}" target="_blank" class="underline hover:opacity-100">Открыть в ERP</a>`);
-      }
-      if (lesson.crm?.crmId) {
-        links.push(`<a href="https://codeclassonline.s20.online/teacher/1/calendar/index" target="_blank" class="underline hover:opacity-100">CRM</a>`);
-      }
-      document.getElementById('modal-ext-links').innerHTML = links.join(' · ');
-
-      const modal = document.getElementById('lesson-modal');
-      modal.classList.remove('hidden');
-      modal.classList.add('flex');
-
-      lucide.createIcons();
-      renderBlockyLogo(modalSvg);
-    }
-
-    function closeLessonModal() {
-      const modal = document.getElementById('lesson-modal');
-      modal.classList.add('hidden');
-      modal.classList.remove('flex');
-    }
-
-    function openSettingsModal() {
-      loadSettingsToForm();
-      const m = document.getElementById('settings-modal');
-      m.classList.remove('hidden');
-      m.classList.add('flex');
-    }
-
-    function closeSettingsModal() {
-      const m = document.getElementById('settings-modal');
-      m.classList.add('hidden');
-      m.classList.remove('flex');
-    }
-
-    function openUserscriptModal() {
-      const m = document.getElementById('userscript-modal');
-      m.classList.remove('hidden');
-      m.classList.add('flex');
-    }
-
-    function closeUserscriptModal() {
-      const m = document.getElementById('userscript-modal');
-      m.classList.add('hidden');
-      m.classList.remove('flex');
-    }
-
-    function adjustStudentCoins(sIdx, delta) {
-      if (!activeModalLesson || !activeModalLesson.students[sIdx]) return;
-      const st = activeModalLesson.students[sIdx];
-      st.coins = Math.max(0, st.coins + delta);
-      const el = document.getElementById(`coins-st-${sIdx}`);
-      if (el) el.innerText = st.coins;
-    }
-
-    function toggleStudentPresent(sIdx, checked) {
-      if (!activeModalLesson || !activeModalLesson.students[sIdx]) return;
-      activeModalLesson.students[sIdx].present = checked;
-    }
-
-    let absentSent = true;
-    function toggleAbsentStatus() {
-      absentSent = !absentSent;
-      const btn = document.getElementById('absent-btn');
-      const text = document.getElementById('absent-btn-text');
-      if (absentSent) {
-        btn.className = "bg-[#8D64AA] hover:bg-[#7B5298] text-white text-[14px] font-normal px-5 py-2 rounded-full transition-colors";
-        text.innerText = "Списки отсутствующих поданы";
-      } else {
-        btn.className = "bg-[#E2FA00] hover:opacity-90 text-[#1A002E] text-[14px] font-medium px-5 py-2 rounded-full transition-colors";
-        text.innerText = "Подать списки отсутствующих";
-      }
-    }
-
-    function conductLesson() {
-      closeLessonModal();
-    }
-
-    function saveSettings() {
-      localStorage.setItem('kvant_course_rules', document.getElementById('setting-course-rules').value);
-      localStorage.setItem('kvant_b24_webhook', document.getElementById('setting-b24-webhook').value.trim());
-      localStorage.setItem('kvant_ktalk_url', document.getElementById('setting-ktalk-url').value.trim());
-      localStorage.setItem('kvant_auto_absent', String(document.getElementById('setting-auto-absent').checked));
-      closeSettingsModal();
-      if (lastRawPayload) {
-        processPayload(lastRawPayload);
-      }
-    }
-
-    // =========================================================================
-    // 5. FOOLPROOF TAMPERMONKEY BRIDGE, VERSION CHECK & HEALTH CHECKS
-    // =========================================================================
-    const REQUIRED_SCRIPT_VERSION = '1.2.2';
-    let bridgeConnected = false;
-    let installedScriptVersion = null;
-    let pendingRequestId = 0;
-    let loadTimeoutTimer = null;
-    let lastRawPayload = null;
-
-    function compareSemver(a, b) {
-      const pa = String(a || '0.0.0').split('.').map((n) => parseInt(n, 10) || 0);
-      const pb = String(b || '0.0.0').split('.').map((n) => parseInt(n, 10) || 0);
-      for (let i = 0; i < 3; i++) {
-        if ((pa[i] || 0) < (pb[i] || 0)) return -1;
-        if ((pa[i] || 0) > (pb[i] || 0)) return 1;
-      }
-      return 0;
-    }
-
-    function isScriptOutdated(ver) {
-      return compareSemver(ver || '0.0.0', REQUIRED_SCRIPT_VERSION) < 0;
-    }
-
-    function updatePlugVisual(state) {
-      const plug = document.getElementById('plug-btn');
-      if (state === 'attention') {
-        plug.className = 'p-2 rounded-lg text-[#E2FA00] hover:bg-white/5 transition-colors';
-      } else {
-        plug.className = 'p-2 rounded-lg text-white/45 hover:text-white hover:bg-white/5 transition-colors';
-      }
-    }
-
-    function renderNotices(items) {
-      const stack = document.getElementById('status-stack');
-      if (!items || items.length === 0) {
-        stack.innerHTML = '';
-        stack.classList.add('hidden');
-        return;
-      }
-
-      stack.innerHTML = items.map((item) => `
-        <div class="bg-[#280644] rounded-[16px] px-6 py-3.5 flex flex-wrap items-center justify-between gap-3">
-          <div class="flex items-center gap-3 text-[14.5px] text-white/90">
-            <span class="w-2 h-2 rounded-full ${item.urgent ? 'bg-[#E2FA00]' : 'bg-[#8B6CA6]'} flex-shrink-0"></span>
-            <span>${item.text}</span>
-          </div>
-          <div class="flex items-center gap-3 flex-shrink-0">
-            ${item.actions}
-          </div>
-        </div>
-      `).join('');
-      stack.classList.remove('hidden');
-      lucide.createIcons();
-    }
-
-    function hideNotices() {
-      renderNotices([]);
-    }
-
-    function openDatePicker() {
-      const picker = document.getElementById('date-picker');
-      if (typeof picker.showPicker === 'function') {
-        picker.showPicker();
-      } else {
-        picker.click();
-      }
-    }
-
-    function onDateChange(val) {
-      if (!val) return;
-      selectedDate = val;
-      const badge = document.getElementById('date-badge');
-      badge.innerText = val === getTodayISO() ? 'сегодня' : val.split('-').reverse().slice(0, 2).join('.');
-      if (bridgeConnected) {
-        requestTodayData();
-      }
-    }
-
-    function stopSpinner() {
-      document.getElementById('refresh-btn').classList.remove('animate-spin');
-      if (loadTimeoutTimer) {
-        clearTimeout(loadTimeoutTimer);
-        loadTimeoutTimer = null;
-      }
-    }
-
-    function requestTodayData() {
-      if (!bridgeConnected) return;
-      pendingRequestId++;
-      const reqId = pendingRequestId;
-      document.getElementById('refresh-btn').classList.add('animate-spin');
-
-      if (loadTimeoutTimer) clearTimeout(loadTimeoutTimer);
-      loadTimeoutTimer = setTimeout(() => {
-        if (pendingRequestId === reqId) {
-          stopSpinner();
-          updatePlugVisual('attention');
-          renderNotices([{
-            urgent: true,
-            text: `Нет ответа от скрипта Tampermonkey (требуется версия ${REQUIRED_SCRIPT_VERSION})`,
-            actions: `<a href="kvanttouch.user.js" class="bg-[#E2FA00] text-[#1A002E] text-[13.5px] font-medium px-4 py-1.5 rounded-full">Обновить</a>`
-          }]);
-        }
-      }, 15000);
-
-      window.postMessage({
-        source: 'KVANT_UI',
-        type: 'FETCH_TODAY',
-        date: selectedDate,
-        requestId: reqId
-      }, '*');
-    }
-
-    function processPayload(p) {
-      lastRawPayload = p;
-      const ver = p.scriptVersion || installedScriptVersion;
-      const outdated = isScriptOutdated(ver);
-
-      const crmOk = Boolean(p.crm?.ok);
-      const crmAuth = Boolean(p.crm?.authRequired);
-      const erpStudyOk = Boolean(p.erpStudy?.ok);
-      const erpArchiveOk = Boolean(p.erpArchive?.ok);
-      const erpAuth = Boolean(p.erpStudy?.authRequired || p.erpArchive?.authRequired);
-      const erpOk = erpStudyOk && erpArchiveOk;
-
-      const notices = [];
-
-      if (outdated) {
-        updatePlugVisual('attention');
-        notices.push({
-          urgent: true,
-          text: `Скрипт устарел (${ver || '?'} → ${REQUIRED_SCRIPT_VERSION})`,
-          actions: `<a href="kvanttouch.user.js" class="bg-[#E2FA00] text-[#1A002E] text-[13.5px] font-medium px-4 py-1.5 rounded-full hover:opacity-90 transition-opacity">Обновить</a>`
-        });
-      } else {
-        updatePlugVisual('ok');
-      }
-
-      if (!crmOk) {
-        notices.push({
-          urgent: crmAuth,
-          text: crmAuth ? 'Не выполнен вход в AlfaCRM' : `AlfaCRM недоступна (${escapeHtml(p.crm?.error || 'ошибка')})`,
-          actions: (crmAuth ? `<a href="https://codeclassonline.s20.online/teacher/1/calendar/index" target="_blank" class="text-[13.5px] text-white/65 hover:text-white transition-colors">Открыть CRM ↗</a>` : '') +
-            `<button onclick="requestTodayData()" class="bg-[#9300FF] hover:bg-[#7E00DB] text-white text-[13.5px] px-4 py-1.5 rounded-full transition-colors">Повторить</button>`
-        });
-      }
-
-      if (!erpOk) {
-        notices.push({
-          urgent: erpAuth,
-          text: erpAuth ? 'Не выполнен вход в ERP' : `ERP недоступна (${escapeHtml(p.erpStudy?.error || p.erpArchive?.error || 'ошибка')})`,
-          actions: (erpAuth ? `<a href="https://erp.kvantastica.ru/admin/teacher-study" target="_blank" class="text-[13.5px] text-white/65 hover:text-white transition-colors">Открыть ERP ↗</a>` : '') +
-            `<button onclick="requestTodayData()" class="bg-[#9300FF] hover:bg-[#7E00DB] text-white text-[13.5px] px-4 py-1.5 rounded-full transition-colors">Повторить</button>`
-        });
-      }
-
-      renderNotices(notices);
-
-      const crmList = crmOk ? (p.crm.data.collection || []) : [];
-      const erpStudyList = erpStudyOk ? (p.erpStudy.data.data || []) : [];
-      const erpArchiveList = erpArchiveOk ? (p.erpArchive.data.data || []) : [];
-
-      if (crmOk || erpStudyOk || erpArchiveOk) {
-        const merged = mergeCrmAndErp(crmList, erpStudyList, erpArchiveList, p.date || selectedDate);
-        renderLessons(merged);
-      } else {
-        renderLessons([]);
-      }
-    }
-
-    window.addEventListener('message', (event) => {
-      if (event.origin !== window.location.origin && event.origin !== 'null') return;
-      if (!event.data || event.data.source !== 'KVANT_BRIDGE') return;
-      const msg = event.data;
-
-      if (msg.type === 'BRIDGE_READY') {
-        installedScriptVersion = msg.version || '0.0.0';
-        const outdated = isScriptOutdated(installedScriptVersion);
-
-        if (outdated) {
-          updatePlugVisual('attention');
-          document.getElementById('userscript-status-text').innerText =
-            `Установлена устаревшая версия скрипта (${installedScriptVersion}). Требуется обновление до ${REQUIRED_SCRIPT_VERSION}.`;
-        } else {
-          updatePlugVisual('ok');
-          document.getElementById('userscript-status-text').innerText =
-            `Tampermonkey-мост подключён (версия ${installedScriptVersion}).`;
-        }
-
-        if (!bridgeConnected) {
-          bridgeConnected = true;
-          requestTodayData();
-        }
-      } else if (msg.type === 'TODAY_DATA') {
-        stopSpinner();
-        try {
-          processPayload(msg.payload || {});
-        } catch (err) {
-          console.error('[квантtouch] Ошибка обработки данных:', err);
-          renderNotices([{
-            urgent: false,
-            text: `Ошибка обработки расписания: ${escapeHtml(String(err))}`,
-            actions: ''
-          }]);
-        }
-      }
-    });
-
-    lucide.createIcons();
-
-    let pingCount = 0;
-    const pingTimer = setInterval(() => {
-      if (bridgeConnected || pingCount >= 6) {
-        clearInterval(pingTimer);
-        if (!bridgeConnected) {
-          updatePlugVisual('attention');
-          renderNotices([{
-            urgent: true,
-            text: `Установи скрипт Tampermonkey (v${REQUIRED_SCRIPT_VERSION}) для загрузки уроков`,
-            actions: `<a href="kvanttouch.user.js" class="bg-[#E2FA00] text-[#1A002E] text-[13.5px] font-medium px-4 py-1.5 rounded-full">Установить</a>`
-          }]);
-        }
-        return;
-      }
-      pingCount++;
-      window.postMessage({ source: 'KVANT_UI', type: 'PING' }, '*');
-    }, 250);
-  </script>
+  <script src="./app.js"></script>
 </body>
 </html>
