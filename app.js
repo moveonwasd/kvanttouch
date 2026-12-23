@@ -1,0 +1,1843 @@
+/* ============================================================================
+   ((квантtouch)) v2.0 — Core Controller
+   ============================================================================ */
+
+(() => {
+  'use strict';
+
+  const REQUIRED_SCRIPT_VERSION = '2.0.0';
+  const LS_BACKUP_KEY = 'kvant_touch_store_v2_backup';
+  const THIRTY_DAYS_MS = 30 * 24 * 60 * 60 * 1000;
+
+  const BUILTIN_LINKS = [
+    { id: 'erp', title: 'ERP', url: 'https://erp.kvantastica.ru/admin/teacher-study', icon: 'list', builtin: true },
+    { id: 'crm', title: 'ALFACRM', url: 'https://codeclassonline.s20.online/teacher/1/calendar/index', icon: 'list', builtin: true },
+    { id: 'b24', title: 'Битрикс24', url: 'https://b24-giokjj.bitrix24.ru/', icon: 'chat', builtin: true },
+    { id: 'myquiz', title: 'MyQuiz', url: 'https://console.myquiz.ru/', icon: 'quiz', builtin: true },
+    { id: 'base', title: 'База Крылова', url: 'https://base-by-krylov.ru/space/', icon: 'list', builtin: true }
+  ];
+
+  const DEFAULT_COURSE_RULES = [
+    'High Online => HIGH',
+    'Middle Online => MIDDLE',
+    'Junior Online => JUNIOR',
+    'Senior Online => SENIOR',
+    'Графический дизайн => ДИЗАЙН',
+    'Нейросети => НЕЙРО',
+    'Python => PYTHON',
+    'Roblox => ROBLOX',
+    'Scratch => SCRATCH',
+    'Unity => UNITY'
+  ].join('\n');
+
+  const KK_ITEMS_MAIN = [
+    { key: 'debtLesson', label: 'Отработка урока', type: 'toggle', value: 2 },
+    { key: 'selfTask', label: 'Самостоятельные задания', type: 'counter' },
+    { key: 'additionalTask', label: 'Дополнительные задания', type: 'counter' },
+    { key: 'spokeTask', label: 'Устные задания', type: 'counter' },
+    { key: 'otherTask', label: 'Прочее', type: 'counter', mapsTo: 'spokeTask' },
+    { key: 'activeWork', label: 'Активная работа на уроке', type: 'toggle', value: 1 },
+    { key: 'helpStudent', label: 'Помог одногруппнику', type: 'toggle', value: 1 },
+    { key: 'winMyQuiz', label: 'Победа в MyQuiz', type: 'toggle', value: 1 },
+    { key: 'testGreat', label: 'Тест на 5 из 5 баллов', type: 'toggle', value: 1 }
+  ];
+
+  const KK_ITEMS_MORE = [
+    { key: 'installApp', label: 'Установил ПО самостоятельно', type: 'toggle', value: 10 },
+    { key: 'homeWorkNotPasses', label: 'ДЗ к 4 урокам подряд', type: 'toggle', value: 5 },
+    { key: 'defendedProject', label: 'Защитил проект', type: 'toggle', value: 10 }
+  ];
+
+  const ISSUE_TYPES = {
+    no_lessons: { label: 'Закончились занятия', level: 'normal', needsGroup: true, needsStudent: true, fixedChat: 'Поддержка: педагоги и админы' },
+    frozen_came: { label: 'Пришёл замороженный ученик', level: 'normal', needsGroup: true, needsStudent: true, fixedChat: 'Поддержка: педагоги и админы' },
+    no_erp: { label: 'Нет урока в ERP', level: 'urgent', needsGroup: true, needsStudent: false, fixedChat: 'Поддержка: педагоги и админы' },
+    no_materials: { label: 'Нет материалов', level: 'urgent', needsGroup: true, needsStudent: false, fixedChat: 'Методисты / админы' },
+    wrong_lesson: { label: 'Не тот урок в ERP', level: 'urgent', needsGroup: true, needsStudent: false, fixedChat: 'Методисты / админы' },
+    roster_mismatch: { label: 'Списки учеников расходятся', level: 'normal', needsGroup: true, needsStudent: false, fixedChat: 'Поддержка: педагоги и админы' },
+    time_mismatch: { label: 'Не совпадает время CRM / ERP', level: 'normal', needsGroup: true, needsStudent: false, fixedChat: 'Поддержка: педагоги и админы' },
+    no_crm: { label: 'Мусорный урок в ERP (нет в CRM)', level: 'normal', needsGroup: true, needsStudent: false, fixedChat: 'Поддержка: педагоги и админы' },
+    not_finished_erp: { label: 'Не завершён в ERP', level: 'urgent', needsGroup: true, needsStudent: false, fixedChat: 'Поддержка: педагоги и админы' },
+    other: { label: 'Другое', level: 'normal', needsGroup: false, needsStudent: false, fixedChat: '' }
+  };
+
+  function defaultStore() {
+    return {
+      settings: {
+        talkUrl: '',
+        b24Webhook: '',
+        openPresIn: 'window',
+        openMaterialsIn: 'tab',
+        openLinksIn: 'tab',
+        autoCloseTalk: true,
+        warnHorizonDays: 1,
+        courseRules: DEFAULT_COURSE_RULES
+      },
+      customLinks: [],
+      tickets: [],
+      ignoredWarnings: [],
+      drafts: {},       // lessonId -> { note, students: { [cid]: { present, reasonId, studentNote, kkForm } } }
+      streaks: {},      // studentName/id -> number
+      absentSent: {},   // lessonId -> timestamp
+      resolvedCrm: {}
+    };
+  }
+
+  // -------------------------------------------------------------------------
+  // State
+  // -------------------------------------------------------------------------
+  let store = loadBackupStore();
+  let bridgeConnected = false;
+  let installedVersion = null;
+  let selectedDate = getTodayISO();
+  let lastPayload = null;
+  let lessons = [];
+  let pendingWarnings = [];
+  let modalStack = [];
+  let reqSeq = 0;
+  const pendingCallbacks = new Map();
+  let kkShowMore = false;
+  let ticketFilters = { status: 'open', urgency: 'all' };
+  let activeTicketDraft = null;
+  let dragStartTarget = null;
+
+  // -------------------------------------------------------------------------
+  // Utilities
+  // -------------------------------------------------------------------------
+  function esc(str) {
+    return String(str ?? '').replace(/[&<>"']/g, (c) => ({
+      '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+    }[c]));
+  }
+
+  function icon(name, size = 'inline') {
+    return `<svg class="icon icon-${size}" aria-hidden="true"><use href="#i-${name}"/></svg>`;
+  }
+
+  function getTodayISO() {
+    const d = new Date();
+    const p = (n) => String(n).padStart(2, '0');
+    return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+  }
+
+  function formatShortDate(iso) {
+    if (!iso || iso.length < 10) return '';
+    const [y, m, d] = iso.split('-');
+    return `${d}.${m}.${y}`;
+  }
+
+  function formatDayMonth(iso) {
+    if (!iso || iso.length < 10) return '';
+    const [, m, d] = iso.split('-');
+    return `${d}.${m}`;
+  }
+
+  function timeToMin(hhmm) {
+    if (!hhmm || !hhmm.includes(':')) return 0;
+    const [h, m] = hhmm.split(':').map(Number);
+    return h * 60 + m;
+  }
+
+  function formatDuration(min) {
+    const abs = Math.max(0, Math.round(min));
+    if (abs >= 60) {
+      const h = Math.floor(abs / 60);
+      const m = abs % 60;
+      return m ? `${h}ч. ${m} мин.` : `${h}ч.`;
+    }
+    return `${abs} мин.`;
+  }
+
+  function compareSemver(a, b) {
+    const pa = String(a || '0.0.0').split('.').map((n) => parseInt(n, 10) || 0);
+    const pb = String(b || '0.0.0').split('.').map((n) => parseInt(n, 10) || 0);
+    for (let i = 0; i < 3; i++) {
+      if ((pa[i] || 0) < (pb[i] || 0)) return -1;
+      if ((pa[i] || 0) > (pb[i] || 0)) return 1;
+    }
+    return 0;
+  }
+
+  function loadBackupStore() {
+    try {
+      const raw = localStorage.getItem(LS_BACKUP_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        return mergeDeep(defaultStore(), parsed);
+      }
+    } catch (e) {}
+    return defaultStore();
+  }
+
+  function mergeDeep(base, extra) {
+    const out = { ...base };
+    if (!extra || typeof extra !== 'object') return out;
+    for (const k of Object.keys(extra)) {
+      if (extra[k] && typeof extra[k] === 'object' && !Array.isArray(extra[k]) && base[k] && !Array.isArray(base[k])) {
+        out[k] = mergeDeep(base[k], extra[k]);
+      } else {
+        out[k] = extra[k];
+      }
+    }
+    return out;
+  }
+
+  function persistStore(saveBadgeEl) {
+    purgeOldResolvedTickets();
+    try { localStorage.setItem(LS_BACKUP_KEY, JSON.stringify(store)); } catch (e) {}
+    if (bridgeConnected) {
+      window.postMessage({ source: 'KVANT_UI', type: 'STORE_SAVE', payload: store }, '*');
+    }
+    if (saveBadgeEl) {
+      saveBadgeEl.classList.add('visible');
+      clearTimeout(saveBadgeEl._t);
+      saveBadgeEl._t = setTimeout(() => saveBadgeEl.classList.remove('visible'), 1100);
+    }
+  }
+
+  function purgeOldResolvedTickets() {
+    const now = Date.now();
+    store.tickets = (store.tickets || []).filter((t) => {
+      if (t.status !== 'resolved' || !t.resolvedAt) return true;
+      return (now - t.resolvedAt) < THIRTY_DAYS_MS;
+    });
+  }
+
+  function openExternal(url, mode) {
+    if (!url) return;
+    if (mode === 'window') {
+      window.open(url, '_blank', 'noopener,noreferrer,width=1280,height=800');
+    } else {
+      window.open(url, '_blank', 'noopener,noreferrer');
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  // Blocky SVG Equal-Width Logo Engine (Canvas actualBoundingBox)
+  // -------------------------------------------------------------------------
+  const mCanvas = document.createElement('canvas');
+  const mCtx = mCanvas.getContext('2d');
+  let blockyReady = false;
+
+  function measureInk(str, fs) {
+    mCtx.font = `${fs}px Blocky, sans-serif`;
+    const m = mCtx.measureText(str);
+    return {
+      width: m.actualBoundingBoxLeft + m.actualBoundingBoxRight,
+      height: m.actualBoundingBoxAscent + m.actualBoundingBoxDescent,
+      left: m.actualBoundingBoxLeft,
+      ascent: m.actualBoundingBoxAscent
+    };
+  }
+
+  function renderBlockySvg(svgEl) {
+    if (!svgEl || !blockyReady) return;
+    const line1 = (svgEl.dataset.course || '').toUpperCase();
+    const line2 = (svgEl.dataset.num || '').toUpperCase();
+    const color = svgEl.dataset.color || '#FFFFFF';
+    const targetW = Number(svgEl.dataset.width || 78);
+    const ns = 'http://www.w3.org/2000/svg';
+
+    svgEl.innerHTML = '';
+
+    // Single-line logo (e.g. "?" when missing in ERP)
+    if (!line2) {
+      const m = measureInk(line1 || '?', 100);
+      if (m.width <= 0) return;
+      const fs = Math.min(100 * (targetW * 0.62 / m.width), 100 * (64 / m.height));
+      const ink = measureInk(line1 || '?', fs);
+      const t = document.createElementNS(ns, 'text');
+      t.setAttribute('font-family', 'Blocky');
+      t.setAttribute('font-size', fs.toFixed(2));
+      t.setAttribute('fill', color);
+      t.setAttribute('x', ((targetW - ink.width) / 2 + ink.left).toFixed(2));
+      t.setAttribute('y', ink.ascent.toFixed(2));
+      t.textContent = line1 || '?';
+      svgEl.appendChild(t);
+      svgEl.setAttribute('viewBox', `0 0 ${targetW} ${ink.height.toFixed(2)}`);
+      svgEl.style.width = `${targetW}px`;
+      svgEl.style.height = `${ink.height.toFixed(2)}px`;
+      return;
+    }
+
+    const gap = 3;
+    const m1 = measureInk(line1, 100);
+    const m2 = measureInk(line2, 100);
+    if (m1.width <= 0 || m2.width <= 0) return;
+
+    let fs1 = 100 * (targetW / m1.width);
+    let fs2 = 100 * (targetW / m2.width);
+    let i1 = measureInk(line1, fs1);
+    let i2 = measureInk(line2, fs2);
+    if (i1.width > 0) { fs1 *= targetW / i1.width; i1 = measureInk(line1, fs1); }
+    if (i2.width > 0) { fs2 *= targetW / i2.width; i2 = measureInk(line2, fs2); }
+
+    const add = (str, fs, x, y) => {
+      const t = document.createElementNS(ns, 'text');
+      t.setAttribute('font-family', 'Blocky');
+      t.setAttribute('font-size', fs.toFixed(2));
+      t.setAttribute('fill', color);
+      t.setAttribute('x', x.toFixed(2));
+      t.setAttribute('y', y.toFixed(2));
+      t.textContent = str;
+      svgEl.appendChild(t);
+    };
+
+    add(line1, fs1, i1.left, i1.ascent);
+    add(line2, fs2, i2.left, i1.height + gap + i2.ascent);
+    const h = i1.height + gap + i2.height;
+    svgEl.setAttribute('viewBox', `0 0 ${targetW} ${h.toFixed(2)}`);
+    svgEl.style.width = `${targetW}px`;
+    svgEl.style.height = `${h.toFixed(2)}px`;
+  }
+
+  function renderAllBlockyLogos() {
+    document.querySelectorAll('.lesson-logo-svg').forEach(renderBlockySvg);
+  }
+
+  // -------------------------------------------------------------------------
+  // Course Rules & Title Cleaning
+  // -------------------------------------------------------------------------
+  function parseCourseRules() {
+    return (store.settings.courseRules || DEFAULT_COURSE_RULES)
+      .split('\n')
+      .map((l) => l.trim())
+      .filter((l) => l.includes('=>'))
+      .map((l) => {
+        const [pattern, code] = l.split('=>').map((s) => s.trim());
+        return { pattern, code: code.toUpperCase() };
+      })
+      .filter((r) => r.pattern && r.code);
+  }
+
+  function extractCourseBadge(erp) {
+    if (!erp) return { course: '?', num: '' };
+    const rules = parseCourseRules();
+    const src = `${erp.courseTitle || ''} ${erp.lessonTitle || ''}`.toLowerCase();
+    let course = '';
+    for (const r of rules) {
+      if (src.includes(r.pattern.toLowerCase())) { course = r.code; break; }
+    }
+    if (!course) {
+      course = (erp.courseTitle || erp.lessonTitle || 'УРОК')
+        .replace(/^(отработка|курс)\s+/i, '')
+        .trim().split(/\s+/)[0].toUpperCase().slice(0, 8) || 'УРОК';
+    }
+    const num = erp.current != null ? String(erp.current).padStart(2, '0') : '—';
+    return { course, num };
+  }
+
+  function cleanErpTitle(erp) {
+    if (!erp) return 'Неизвестно';
+    let t = (erp.lessonTitle || '').trim();
+    if (!t) return erp.courseTitle || 'Неизвестно';
+    t = t.replace(/^\(\s*\d+\s+из\s+\d+\s*\)\s*/i, '').replace(/^Отработка\s+/i, '');
+    const prefixes = parseCourseRules().map((r) => r.pattern);
+    if (erp.courseTitle) {
+      const base = erp.courseTitle.replace(/\s*(Квантастика|Онлайн\s*КК|Онлайн)\s*$/i, '').trim();
+      if (base) prefixes.unshift(base);
+      prefixes.unshift(erp.courseTitle);
+    }
+    for (const p of prefixes) {
+      if (!p) continue;
+      const re = new RegExp(`^${p.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}[\\s.:,-]*`, 'i');
+      t = t.replace(re, '');
+    }
+    t = t.replace(/Урок\s*№?\s*\d+\s*[.:,-]*\s*/gi, '').replace(/^\s*[.:,-]+\s*/, '').trim();
+    return t || erp.lessonTitle;
+  }
+
+  function extractEntityTokens(str) {
+    const clean = (str || '')
+      .split(/\/\/|\\\\|\//)[0]
+      .replace(/\(\d+\)\s*$/g, '')
+      .replace(/^(gr\.?|sub\.?|гр\.?|группа)\s*/i, '')
+      .toLowerCase()
+      .replace(/[^\p{L}\p{N}#]+/gu, ' ')
+      .trim();
+    return { clean, tokens: clean ? clean.split(/\s+/) : [] };
+  }
+
+  function isSameEntity(aStr, bStr) {
+    const a = extractEntityTokens(aStr);
+    const b = extractEntityTokens(bStr);
+    if (!a.clean || !b.clean) return false;
+    if (a.clean === b.clean || a.clean.includes(b.clean) || b.clean.includes(a.clean)) return true;
+    if (a.tokens.length >= 2 && b.tokens.length >= 2) {
+      return b.tokens.every((t) => a.tokens.includes(t)) || a.tokens.every((t) => b.tokens.includes(t));
+    }
+    return false;
+  }
+
+  // -------------------------------------------------------------------------
+  // Merging CRM + ERP + Warnings
+  // -------------------------------------------------------------------------
+  function buildLessonsAndWarnings(payload) {
+    const dateStr = payload.date || selectedDate;
+    const isViewingToday = dateStr === getTodayISO();
+    const crmCollection = payload.crm?.ok ? (payload.crm.data.collection || []) : [];
+    const popovers = payload.popovers || {};
+    const details = payload.details || {};
+
+    const crmItems = crmCollection
+      .filter((c) => c.date === dateStr)
+      .map((c) => {
+        const startTime = (c.start || '').slice(11, 16);
+        const endTime = (c.end || '').slice(11, 16);
+        const pop = popovers[String(c.id)] || { students: {} };
+        const customers = Object.entries(c.customers || {}).map(([id, name]) => {
+          const pInfo = pop.students[id] || {};
+          return {
+            cid: id,
+            name,
+            inCrm: true,
+            inErp: false,
+            connectedInErp: false,
+            balance: pInfo.balance ?? null,
+            balanceUntil: pInfo.balanceUntil ?? null,
+            paused: Boolean(pInfo.paused),
+            pauseRange: pInfo.pauseRange || null,
+            streak: store.streaks[id] || 0
+          };
+        });
+        return {
+          crmId: String(c.id),
+          type: String(c.type) === '2' ? 'group' : 'individual',
+          status: String(c.status), // 1 planned, 2 canceled, 3 conducted
+          title: c.title || '',
+          startTime,
+          endTime,
+          startMin: timeToMin(startTime),
+          endMin: timeToMin(endTime),
+          note: c.note || '',
+          topic: c.topic || '',
+          customers
+        };
+      });
+
+    const erpMap = new Map();
+    const addErp = (e, fromArchive) => {
+      const ds = (e.date_start || '').slice(0, 10);
+      const ts = (e.date_start || '').slice(11, 16);
+      if (!ds) return;
+      const isTarget = ds === dateStr;
+      const isStale = isViewingToday && !fromArchive && ds < dateStr;
+      if (!isTarget && !isStale) return;
+      const sid = String(e.scheduleId || e.id);
+      if (!erpMap.has(sid) || fromArchive) {
+        erpMap.set(sid, {
+          scheduleId: sid,
+          url: e.url ? `https://erp.kvantastica.ru${e.url}` : `https://erp.kvantastica.ru/admin/teacher-study/${sid}`,
+          lifecycleState: e.lifecycleState || (fromArchive ? 'completed' : 'scheduled'),
+          groupTitle: e.groupTitle || '',
+          courseTitle: e.courseTitle || '',
+          lessonTitle: e.lessonTitle || '',
+          current: e.current,
+          max: e.max,
+          date: ds,
+          isStale,
+          startTime: ts,
+          startMin: timeToMin(ts),
+          flag: Boolean(e.flag),
+          startAt: e.start_at || null,
+          endAt: e.end_at || null,
+          detail: details[sid] || null
+        });
+      }
+    };
+
+    if (payload.erpStudy?.ok) (payload.erpStudy.data.data || []).forEach((e) => addErp(e, false));
+    if (payload.erpArchive?.ok) (payload.erpArchive.data.data || []).forEach((e) => addErp(e, true));
+
+    const erpItems = Array.from(erpMap.values());
+    const usedErp = new Set();
+    const result = [];
+    const warningsList = [];
+
+    const now = new Date();
+    const nowMin = now.getHours() * 60 + now.getMinutes();
+
+    for (const crm of crmItems) {
+      // Find matching ERP candidates on dateStr
+      const candidates = erpItems.filter((e) => {
+        if (usedErp.has(e.scheduleId) || e.date !== dateStr) return false;
+        const nameMatch = e.groupTitle
+          ? isSameEntity(crm.title, e.groupTitle)
+          : (e.detail?.students || []).some((s) => isSameEntity(crm.title, s.name) || crm.customers.some((cs) => isSameEntity(cs.name, s.name)));
+        return nameMatch;
+      });
+
+      // Prefer time match within ±5 min
+      candidates.sort((a, b) => Math.abs(crm.startMin - a.startMin) - Math.abs(crm.startMin - b.startMin));
+      let matchedErp = candidates[0] || null;
+      const ambiguous = candidates.length >= 2 && Math.abs(crm.startMin - candidates[1].startMin) <= 5;
+      if (matchedErp) usedErp.add(matchedErp.scheduleId);
+
+      const badge = extractCourseBadge(matchedErp);
+      const students = crm.customers.map((s) => ({ ...s }));
+      const erpStudents = matchedErp?.detail?.students || [];
+      let rosterMismatch = false;
+
+      if (matchedErp && erpStudents.length > 0) {
+        const matchedErpUsers = new Set();
+        students.forEach((st) => {
+          const found = erpStudents.find((es) => isSameEntity(st.name, es.name));
+          if (found) {
+            matchedErpUsers.add(found.name);
+            st.inErp = true;
+            st.connectedInErp = found.connected;
+            st.erpUserId = found.userId;
+            st.erpJournalId = found.journalId;
+            st.coinsTotal = found.coinsTotal;
+            st.coinsLesson = found.coinsLesson;
+          } else {
+            rosterMismatch = true;
+          }
+        });
+        erpStudents.forEach((es) => {
+          if (!matchedErpUsers.has(es.name)) {
+            rosterMismatch = true;
+            students.push({
+              cid: `erp-${es.userId || es.name}`,
+              name: es.name,
+              inCrm: false,
+              inErp: true,
+              connectedInErp: es.connected,
+              erpUserId: es.userId,
+              erpJournalId: es.journalId,
+              coinsTotal: es.coinsTotal,
+              coinsLesson: es.coinsLesson,
+              balance: null,
+              paused: false
+            });
+          }
+        });
+      }
+
+      const lessonWarnings = [];
+      const addWarn = (type, text, extra = {}) => {
+        const meta = ISSUE_TYPES[type] || { level: 'normal' };
+        const w = {
+          id: `${type}:${crm.crmId}:${extra.studentCid || ''}`,
+          type,
+          level: meta.level,
+          text,
+          lessonId: `crm-${crm.crmId}`,
+          groupName: crm.title,
+          studentName: extra.studentName || '',
+          date: dateStr
+        };
+        lessonWarnings.push(w);
+        warningsList.push(w);
+      };
+
+      if (!matchedErp) {
+        addWarn('no_erp', 'Нет в ERP');
+      } else {
+        if (Math.abs(crm.startMin - matchedErp.startMin) > 5) {
+          addWarn('time_mismatch', `Время ERP: ${matchedErp.startTime}`);
+        }
+        if (matchedErp.detail && !matchedErp.detail.hasMaterials) {
+          addWarn('no_materials', 'Нет материалов');
+        }
+        if (rosterMismatch) {
+          addWarn('roster_mismatch', 'Списки учеников расходятся');
+        }
+        if (crm.status === '3' && matchedErp.lifecycleState !== 'completed' && !matchedErp.endAt) {
+          addWarn('not_finished_erp', 'Не завершён в ERP');
+        }
+      }
+      if (ambiguous) {
+        addWarn('other', 'Несколько уроков в ERP');
+      }
+
+      const allFrozen = crm.customers.length > 0 && crm.customers.every((c) => c.paused);
+      if (allFrozen && crm.status === '1') {
+        addWarn('frozen_came', 'Возможно, никто не придёт');
+      }
+
+      const isEnded = isViewingToday && nowMin > crm.endMin;
+      const unclosed = crm.status === '1' && isEnded;
+      const escalated = crm.status === '1' && dateStr < getTodayISO();
+
+      result.push({
+        id: `crm-${crm.crmId}`,
+        crm,
+        erp: matchedErp,
+        type: crm.type,
+        entityName: crm.title,
+        course: badge.course,
+        num: badge.num,
+        title: matchedErp ? cleanErpTitle(matchedErp) : 'Неизвестно',
+        startTime: crm.startTime,
+        endTime: crm.endTime,
+        startMin: crm.startMin,
+        endMin: crm.endMin,
+        date: dateStr,
+        status: crm.status, // 1 planned, 2 canceled, 3 conducted
+        unclosed,
+        escalated,
+        students,
+        warnings: lessonWarnings,
+        ambiguousCandidates: ambiguous ? candidates : null
+      });
+    }
+
+    // Unmatched ERP lessons ("Нет в CRM")
+    for (const erp of erpItems) {
+      if (usedErp.has(erp.scheduleId)) continue;
+      const badge = extractCourseBadge(erp);
+      const fallbackStudent = !erp.groupTitle && erp.detail?.students?.[0]?.name;
+      const entityName = erp.groupTitle || fallbackStudent || 'Без названия группы';
+      const w = {
+        id: `no_crm:${erp.scheduleId}`,
+        type: 'no_crm',
+        level: 'normal',
+        text: erp.isStale ? `Нет в CRM (${formatDayMonth(erp.date)})` : 'Нет в CRM',
+        lessonId: `erp-${erp.scheduleId}`,
+        groupName: entityName,
+        date: erp.date
+      };
+      warningsList.push(w);
+      result.push({
+        id: `erp-${erp.scheduleId}`,
+        crm: null,
+        erp,
+        type: (erp.detail?.students?.length || 0) > 1 ? 'group' : 'individual',
+        entityName,
+        course: badge.course,
+        num: badge.num,
+        title: cleanErpTitle(erp),
+        startTime: erp.startTime,
+        endTime: `${String(Math.floor((erp.startMin + 60) / 60) % 24).padStart(2, '0')}:${String((erp.startMin + 60) % 60).padStart(2, '0')}`,
+        startMin: erp.isStale ? -1 : erp.startMin,
+        endMin: erp.startMin + 60,
+        date: erp.date,
+        status: erp.lifecycleState === 'completed' ? '3' : '1',
+        unclosed: false,
+        escalated: false,
+        students: (erp.detail?.students || []).map((es) => ({
+          cid: `erp-${es.userId || es.name}`,
+          name: es.name,
+          inCrm: false,
+          inErp: true,
+          connectedInErp: es.connected,
+          erpUserId: es.userId,
+          erpJournalId: es.journalId,
+          coinsTotal: es.coinsTotal,
+          coinsLesson: es.coinsLesson,
+          balance: null,
+          paused: false
+        })),
+        warnings: [w]
+      });
+    }
+
+    result.sort((a, b) => a.startMin - b.startMin);
+
+    // Auto-resolve tickets whose underlying warning vanished
+    const activeWarnIds = new Set(warningsList.map((w) => w.id));
+    let changed = false;
+    store.tickets.forEach((t) => {
+      if (t.status === 'open' && t.sourceWarningId && !activeWarnIds.has(t.sourceWarningId)) {
+        t.status = 'resolved';
+        t.resolvedAt = Date.now();
+        changed = true;
+      }
+    });
+    if (changed) persistStore();
+
+    // Mark active lesson & next upcoming lesson
+    if (isViewingToday) {
+      let foundActive = false;
+      for (const l of result) {
+        if (!l.crm || l.status !== '1') continue;
+        if (nowMin >= l.startMin && nowMin <= l.endMin) {
+          l.viewMode = 'active';
+          foundActive = true;
+          break;
+        }
+      }
+      if (!foundActive) {
+        for (const l of result) {
+          if (!l.crm || l.status !== '1') continue;
+          if (l.startMin > nowMin) {
+            l.isNext = true;
+            break;
+          }
+        }
+      }
+    }
+
+    for (const l of result) {
+      if (l.viewMode === 'active') continue;
+      if (l.status === '3' || l.status === '2') l.viewMode = 'past';
+      else l.viewMode = 'upcoming';
+    }
+
+    lessons = result;
+    pendingWarnings = warningsList;
+  }
+
+  // -------------------------------------------------------------------------
+  // Rendering: Header, System Notices, Lessons & Breaks
+  // -------------------------------------------------------------------------
+  function renderHeaderState() {
+    // Counters (exclude ignored warnings)
+    const ignored = new Set(store.ignoredWarnings || []);
+    const activeW = pendingWarnings.filter((w) => !ignored.has(w.id));
+    const urgentCount = activeW.filter((w) => w.level === 'urgent').length;
+    const normalCount = activeW.filter((w) => w.level === 'normal').length;
+
+    const countersEl = document.getElementById('header-counters');
+    const chips = [];
+    if (urgentCount > 0) {
+      chips.push(`<button class="warn-badge urgent" onclick="openAttentionModal()" title="Срочные предупреждения">${icon('hex-alert')}<span>${urgentCount}</span></button>`);
+    }
+    if (normalCount > 0) {
+      chips.push(`<button class="warn-badge normal" onclick="openAttentionModal()" title="Несрочные предупреждения">${icon('tri-alert')}<span>${normalCount}</span></button>`);
+    }
+    countersEl.innerHTML = chips.join('');
+
+    // Tickets button (white pill with stacked icon + count if unread updates)
+    const unreadTotal = (store.tickets || []).reduce((sum, t) => sum + (t.status === 'open' ? (t.unread || 0) : 0), 0);
+    const tBtn = document.getElementById('tickets-btn');
+    if (unreadTotal > 0) {
+      tBtn.classList.add('has-updates');
+      tBtn.innerHTML = `${icon('tickets-stack', 'action')}<span>${unreadTotal}</span>`;
+    } else {
+      tBtn.classList.remove('has-updates');
+      tBtn.innerHTML = icon('ticket', 'action');
+    }
+
+    // Date label
+    document.getElementById('date-label').textContent = selectedDate === getTodayISO() ? 'сегодня' : formatDayMonth(selectedDate);
+  }
+
+  function renderSystemNotices() {
+    const box = document.getElementById('system-notices');
+    const items = [];
+
+    if (!bridgeConnected) {
+      items.push(`<a class="system-notice" href="kvanttouch.user.js">${icon('hex-alert')}<span>У вас <strong>не установлен скрипт</strong>. <strong>Нажмите здесь</strong>, чтобы установить его и продолжить работу.</span></a>`);
+    } else if (compareSemver(installedVersion || '0.0.0', REQUIRED_SCRIPT_VERSION) < 0) {
+      items.push(`<a class="system-notice" href="kvanttouch.user.js">${icon('hex-alert')}<span>У вас <strong>устарел скрипт</strong>. <strong>Нажмите здесь</strong>, чтобы установить актуальную версию и продолжить работу.</span></a>`);
+    }
+
+    if (lastPayload) {
+      if (lastPayload.crm?.authRequired) {
+        items.push(`<a class="system-notice" href="https://codeclassonline.s20.online/teacher/1/calendar/index" target="_blank" rel="noopener">${icon('hex-alert')}<span>Не выполнен вход в <strong>AlfaCRM</strong>. <strong>Нажмите здесь</strong>, чтобы войти.</span></a>`);
+      }
+      if (lastPayload.erpStudy?.authRequired || lastPayload.erpArchive?.authRequired) {
+        items.push(`<a class="system-notice" href="https://erp.kvantastica.ru/admin/teacher-study" target="_blank" rel="noopener">${icon('hex-alert')}<span>Не выполнен вход в <strong>ERP</strong>. <strong>Нажмите здесь</strong>, чтобы войти.</span></a>`);
+      }
+      if (!store.settings.talkUrl) {
+        items.push(`<button class="system-notice" onclick="openSettingsModal()">${icon('hex-alert')}<span>Не указана ссылка на <strong>Контур.Толк</strong>. <strong>Нажмите здесь</strong>, чтобы добавить в настройках.</span></button>`);
+      } else if (lastPayload.talkAuthOk === false) {
+        items.push(`<a class="system-notice" href="${esc(store.settings.talkUrl)}" target="_blank" rel="noopener">${icon('hex-alert')}<span>Не выполнен вход в <strong>Контур.Толк</strong>. <strong>Нажмите здесь</strong>, чтобы войти.</span></a>`);
+      }
+      if (!store.settings.b24Webhook) {
+        items.push(`<button class="system-notice" onclick="openSettingsModal()">${icon('hex-alert')}<span>Не указан вебхук <strong>Битрикс24</strong>. <strong>Нажмите здесь</strong>, чтобы добавить в настройках.</span></button>`);
+      }
+    }
+
+    box.innerHTML = items.join('');
+  }
+
+  function renderCardWarnings(warnings) {
+    if (!warnings || warnings.length === 0) return '';
+    // Sort urgent first
+    const sorted = [...warnings].sort((a, b) => (a.level === 'urgent' ? -1 : 1) - (b.level === 'urgent' ? -1 : 1));
+    const visible = sorted.slice(0, 2);
+    const extra = sorted.length - visible.length;
+
+    const badges = visible.map((w) => {
+      const cls = w.level === 'urgent' ? 'urgent' : 'normal';
+      const ic = w.level === 'urgent' ? 'hex-alert' : 'tri-alert';
+      return `<button class="warn-badge ${cls}" onclick="event.stopPropagation();openNewTicketFromWarning('${esc(w.id)}')">${icon(ic)}<span>${esc(w.text)}</span></button>`;
+    });
+    if (extra > 0) {
+      badges.push(`<span class="warn-badge more static">+${extra}</span>`);
+    }
+    return `<div class="lesson-badges-col">${badges.join('')}</div>`;
+  }
+
+  function renderLessons() {
+    const container = document.getElementById('lessons-container');
+    if (!lessons.length) {
+      container.innerHTML = `<div class="empty-state">На этот день нет уроков!</div>`;
+      return;
+    }
+
+    const now = new Date();
+    const nowMin = now.getHours() * 60 + now.getMinutes();
+    const isToday = selectedDate === getTodayISO();
+    const html = [];
+
+    lessons.forEach((l, i) => {
+      // Break indicator between consecutive non-stale lessons
+      if (i > 0 && l.startMin >= 0 && lessons[i - 1].startMin >= 0) {
+        const prev = lessons[i - 1];
+        const gap = l.startMin - prev.endMin;
+        if (gap >= 15) {
+          if (isToday && nowMin >= prev.endMin && nowMin < l.startMin) {
+            const left = l.startMin - nowMin;
+            const pct = Math.min(100, Math.max(4, Math.round(((nowMin - prev.endMin) / gap) * 100)));
+            html.push(`
+              <div class="break-active">
+                <span class="break-active-label">${icon('zzz')}<span>Осталось ${formatDuration(left)}</span></span>
+                <div class="step-progress light">
+                  <div class="step-progress-track"></div>
+                  <div class="step-progress-fill" style="width:${pct}%"></div>
+                </div>
+              </div>
+            `);
+          } else {
+            html.push(`
+              <div class="break-planned">
+                <span class="break-planned-line"></span>
+                <span class="break-planned-label">${icon('zzz')}<span>${formatDuration(gap)}</span></span>
+                <span class="break-planned-line"></span>
+              </div>
+            `);
+          }
+        }
+      }
+
+      const isActive = l.viewMode === 'active';
+      const isPast = l.viewMode === 'past';
+      const hasErp = Boolean(l.erp);
+      const hasMaterials = Boolean(l.erp?.detail?.hasMaterials);
+      const hasPres = Boolean(l.erp?.detail?.presentationUrl);
+      const logoColor = (isActive || l.escalated) ? '#1F003A' : '#FFFFFF';
+      const entityIcon = l.type === 'group' ? 'users' : 'user';
+
+      const classes = ['lesson-card'];
+      if (isActive) classes.push('active');
+      if (isPast) classes.push('past');
+      if (l.escalated) classes.push('escalated');
+
+      // Right top buttons (hidden on conducted/canceled!)
+      let actionIcons = '';
+      if (!isPast) {
+        const btns = [];
+        if (hasErp && hasMaterials) {
+          btns.push(`<button class="card-action-btn" title="Материалы урока" aria-label="Материалы урока" onclick="event.stopPropagation();openLessonMaterials('${esc(l.id)}')">${icon('doc', 'action')}</button>`);
+        }
+        btns.push(`<button class="card-action-btn" title="Начать новую запись" aria-label="Начать новую запись" onclick="event.stopPropagation();startTalkRecording('${esc(l.id)}')">${icon('rec', 'action')}</button>`);
+        if (hasErp && hasPres) {
+          btns.push(`<button class="card-action-btn" title="Презентация" aria-label="Презентация" onclick="event.stopPropagation();openLessonPresentation('${esc(l.id)}')">${icon('pres', 'action')}</button>`);
+        }
+        actionIcons = `<div class="card-action-icons">${btns.join('')}</div>`;
+      }
+
+      // Bottom-right status label
+      let statusHtml = '';
+      if (l.status === '3') {
+        statusHtml = `<div class="card-status-text">${icon('check')}<span>Проведён</span></div>`;
+      } else if (l.status === '2') {
+        statusHtml = `<div class="card-status-text">${icon('ban')}<span>Отменён</span></div>`;
+      } else if (l.unclosed || l.escalated) {
+        statusHtml = `<div class="card-status-text unclosed">${icon('hex-alert')}<span>Не закрыт</span></div>`;
+      } else if (isActive) {
+        statusHtml = `<div class="card-status-text">Осталось ${formatDuration(l.endMin - nowMin)}</div>`;
+      } else if (l.isNext) {
+        statusHtml = `<div class="card-status-text">Через ${formatDuration(l.startMin - nowMin)}</div>`;
+      }
+
+      const progressPct = isActive
+        ? Math.min(100, Math.max(4, Math.round(((nowMin - l.startMin) / Math.max(1, l.endMin - l.startMin)) * 100)))
+        : 0;
+
+      html.push(`
+        <article class="${classes.join(' ')}" tabindex="0" role="button" onclick="openLessonModal('${esc(l.id)}')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();openLessonModal('${esc(l.id)}')}">
+          <div class="lesson-card-main">
+            <div class="lesson-card-left">
+              <svg class="lesson-logo-svg" data-course="${esc(l.course)}" data-num="${esc(l.num)}" data-color="${logoColor}" data-width="78"></svg>
+              <div class="lesson-info">
+                <div class="lesson-entity">${icon(entityIcon)}<span>${esc(l.entityName)}</span></div>
+                <div class="lesson-title-row">
+                  <span class="lesson-title">${esc(l.title)}</span>
+                  ${renderCardWarnings(l.warnings)}
+                </div>
+                <div class="lesson-time">${icon('clock')}<span>${esc(l.startTime)} — ${esc(l.endTime)}</span></div>
+              </div>
+            </div>
+            <div class="lesson-card-right">
+              ${actionIcons}
+              ${statusHtml}
+            </div>
+          </div>
+          ${isActive ? `<div class="step-progress"><div class="step-progress-track"></div><div class="step-progress-fill" style="width:${progressPct}%"></div></div>` : ''}
+        </article>
+      `);
+    });
+
+    container.innerHTML = html.join('');
+    renderAllBlockyLogos();
+  }
+
+  function renderAll() {
+    renderHeaderState();
+    renderSystemNotices();
+    renderLessons();
+  }
+
+  // -------------------------------------------------------------------------
+  // Stacked Blurred Modals (no X buttons, drag-safe backdrop close, Esc)
+  // -------------------------------------------------------------------------
+  function pushModal(id, panelClass, innerHtml, onMount) {
+    const root = document.getElementById('modal-root');
+    const layer = document.createElement('div');
+    layer.className = 'modal-layer';
+    layer.dataset.modalId = id;
+    layer.style.zIndex = String(100 + modalStack.length * 10);
+    layer.innerHTML = `<div class="modal-panel ${panelClass}" role="dialog" aria-modal="true">${innerHtml}</div>`;
+
+    layer.addEventListener('mousedown', (e) => { dragStartTarget = e.target; });
+    layer.addEventListener('click', (e) => {
+      if (e.target === layer && dragStartTarget === layer) {
+        popModal();
+      }
+      dragStartTarget = null;
+    });
+
+    root.appendChild(layer);
+    modalStack.push({ id, layer });
+    if (onMount) onMount(layer);
+    layer.querySelectorAll('.lesson-logo-svg').forEach(renderBlockySvg);
+  }
+
+  function popModal() {
+    const top = modalStack.pop();
+    if (top) top.layer.remove();
+  }
+
+  function refreshTopModal(id, fn) {
+    const idx = modalStack.findIndex((m) => m.id === id);
+    if (idx >= 0) {
+      const top = modalStack[idx];
+      fn(top.layer.querySelector('.modal-panel'));
+      top.layer.querySelectorAll('.lesson-logo-svg').forEach(renderBlockySvg);
+    }
+  }
+
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && modalStack.length > 0) {
+      popModal();
+    }
+  });
+
+  // -------------------------------------------------------------------------
+  // Draft Helpers
+  // -------------------------------------------------------------------------
+  function getDraft(lessonId) {
+    if (!store.drafts[lessonId]) {
+      store.drafts[lessonId] = { note: '', students: {} };
+    }
+    return store.drafts[lessonId];
+  }
+
+  function getStudentDraft(lesson, st) {
+    const d = getDraft(lesson.id);
+    if (!d.students[st.cid]) {
+      d.students[st.cid] = {
+        present: Boolean(st.connectedInErp),
+        reasonId: st.paused ? '6' : '2',
+        studentNote: '',
+        kkForm: { homeWork: 0, counters: {} }
+      };
+    }
+    return d.students[st.cid];
+  }
+
+  function calcKkTotal(kkForm) {
+    if (!kkForm) return 0;
+    let total = Number(kkForm.homeWork || 0);
+    [...KK_ITEMS_MAIN, ...KK_ITEMS_MORE].forEach((item) => {
+      const val = kkForm[item.key];
+      if (item.type === 'toggle' && val) total += item.value;
+      if (item.type === 'counter') total += Number(kkForm.counters?.[item.key] || 0);
+    });
+    return total;
+  }
+
+  // -------------------------------------------------------------------------
+  // Modals: Expanded Lesson Card
+  // -------------------------------------------------------------------------
+  function openLessonModal(lessonId) {
+    const l = lessons.find((x) => x.id === lessonId);
+    if (!l) return;
+    pushModal(`lesson-${l.id}`, 'wide', buildExpandedLessonHtml(l));
+  }
+
+  function buildExpandedLessonHtml(l) {
+    const draft = getDraft(l.id);
+    const hasErp = Boolean(l.erp);
+    const hasMaterials = Boolean(l.erp?.detail?.hasMaterials);
+    const hasPres = Boolean(l.erp?.detail?.presentationUrl);
+    const now = new Date();
+    const nowMin = now.getHours() * 60 + now.getMinutes();
+    const isActive = l.viewMode === 'active';
+    const isEnded = l.date < getTodayISO() || (l.date === getTodayISO() && nowMin >= l.endMin);
+    const canConduct = l.crm && l.status === '1' && (isActive || isEnded);
+    const canCancel = l.crm && l.status === '1';
+    const canReturn = l.crm && (l.status === '2' || l.status === '3');
+
+    const headBtns = [];
+    if (hasErp && hasMaterials) {
+      headBtns.push(`<button class="pill-btn white" onclick="openLessonMaterials('${esc(l.id)}')">${icon('doc')}<span>Материалы</span></button>`);
+    }
+    headBtns.push(`<button class="pill-btn white" onclick="startTalkRecording('${esc(l.id)}')">${icon('rec')}<span>Начать новую запись</span></button>`);
+    if (hasErp && hasPres) {
+      headBtns.push(`<button class="pill-btn white" onclick="openLessonPresentation('${esc(l.id)}')">${icon('pres')}<span>Презентация</span></button>`);
+    }
+
+    const studentsHtml = (l.students || []).map((st) => {
+      const sd = getStudentDraft(l, st);
+      const kkSum = (st.coinsLesson || 0) + calcKkTotal(sd.kkForm);
+      const balChip = st.balance != null
+        ? (st.balance <= 0
+          ? `<span class="warn-badge normal static">${icon('tri-alert')}<span>${st.balance} ост.</span></span>`
+          : `<span class="meta-chip">${st.balance} ост.</span>`)
+        : '';
+      const streakChip = st.streak > 0 ? `<span class="meta-chip">${icon('flame')}<span>${st.streak}</span></span>` : '';
+      const pauseChip = st.paused ? `<span class="meta-chip">${icon('snow')}<span>Заморозка</span></span>` : '';
+      const mismatchChip = !st.inErp
+        ? `<span class="warn-badge normal static">${icon('tri-alert')}<span>Нет в ERP</span></span>`
+        : (!st.inCrm ? `<span class="warn-badge normal static">${icon('tri-alert')}<span>Нет в CRM</span></span>` : '');
+
+      const kkInactive = !st.inErp || !st.connectedInErp;
+      const reasonDisabled = !st.inCrm || sd.present || st.paused;
+
+      return `
+        <div class="student-row">
+          <div class="student-identity">
+            ${icon('user')}
+            <span>${esc(st.name)}</span>
+            ${balChip}
+            ${mismatchChip}
+            ${pauseChip}
+            ${streakChip}
+          </div>
+
+          <div class="kk-control ${kkInactive ? 'inactive' : ''}">
+            <button class="kk-round" ${kkInactive ? 'disabled' : ''} onclick="quickAdjustKk('${esc(l.id)}','${esc(st.cid)}',-1)" aria-label="Убавить кодкоин">−</button>
+            <button class="kk-value" ${kkInactive ? 'disabled' : ''} onclick="openKkModal('${esc(l.id)}','${esc(st.cid)}')" title="Всего: ${st.coinsTotal ?? 0} КК">${kkSum} кодкоин.</button>
+            <button class="kk-round" ${kkInactive ? 'disabled' : ''} onclick="quickAdjustKk('${esc(l.id)}','${esc(st.cid)}',1)" aria-label="Добавить кодкоин">+</button>
+          </div>
+
+          ${st.inCrm ? `
+            <select class="reason-select ${sd.reasonId === '1' && !sd.present ? 'highlight' : ''}" ${reasonDisabled ? 'disabled' : ''} onchange="updateStudentReason('${esc(l.id)}','${esc(st.cid)}',this.value)">
+              ${st.paused ? `<option value="${esc(sd.reasonId)}" selected>Заморозка</option>` : `
+                <option value="2" ${sd.reasonId === '2' ? 'selected' : ''}>Причина неизвестна</option>
+                <option value="1" ${sd.reasonId === '1' ? 'selected' : ''}>Причина известна</option>
+              `}
+            </select>
+            <button class="note-btn ${sd.studentNote ? 'filled' : ''}" title="Примечание об ученике" aria-label="Примечание об ученике" onclick="openStudentNoteModal('${esc(l.id)}','${esc(st.cid)}')">
+              ${icon('comment', 'action')}
+            </button>
+            <input type="checkbox" class="kv-check" ${sd.present ? 'checked' : ''} onchange="toggleStudentPresent('${esc(l.id)}','${esc(st.cid)}',this.checked)" aria-label="Присутствие ${esc(st.name)}">
+          ` : `<div></div><div></div><div></div>`}
+        </div>
+      `;
+    }).join('');
+
+    const sentAt = store.absentSent[l.id];
+    const absentBtnText = sentAt ? 'Список отсутствующих отправлен' : 'Отправить список отсутствующих';
+    const progressPct = isActive
+      ? Math.min(100, Math.max(4, Math.round(((nowMin - l.startMin) / Math.max(1, l.endMin - l.startMin)) * 100)))
+      : (l.status === '3' ? 100 : 0);
+
+    const footerActions = [];
+    if (canCancel) {
+      footerActions.push(`<button class="pill-btn ghost" onclick="cancelLessonAction('${esc(l.id)}')">Отменить</button>`);
+    }
+    if (canConduct) {
+      footerActions.push(`<button class="pill-btn white" onclick="conductLessonAction('${esc(l.id)}')">${icon('check')}<span>Провести</span></button>`);
+    }
+    if (canReturn) {
+      footerActions.push(`<button class="pill-btn ghost" onclick="returnLessonAction('${esc(l.id)}')">Вернуть в план</button>`);
+    }
+    if (!l.crm && l.erp && l.erp.detail?.selfServiceAllowed !== false) {
+      footerActions.push(`<button class="pill-btn white" onclick="closeErpOnlyLesson('${esc(l.id)}')">Закрыть в ERP</button>`);
+    }
+
+    return `
+      <div class="expanded-top">
+        <div class="expanded-head-left">
+          <svg class="lesson-logo-svg" data-course="${esc(l.course)}" data-num="${esc(l.num)}" data-color="#FFFFFF" data-width="84"></svg>
+          <div class="lesson-info">
+            <div class="lesson-entity">${icon(l.type === 'group' ? 'users' : 'user')}<span>${esc(l.entityName)}</span></div>
+            <div class="lesson-title-row">
+              <span class="lesson-title">${esc(l.title)}</span>
+              ${l.warnings.map((w) => `<button class="warn-badge ${w.level === 'urgent' ? 'urgent' : 'normal'}" onclick="openNewTicketFromWarning('${esc(w.id)}')">${icon(w.level === 'urgent' ? 'hex-alert' : 'tri-alert')}<span>${esc(w.text)}</span></button>`).join('')}
+            </div>
+            <div class="lesson-time">${icon('clock')}<span>${esc(l.startTime)} — ${esc(l.endTime)}</span></div>
+          </div>
+        </div>
+        <div class="expanded-head-actions">${headBtns.join('')}</div>
+      </div>
+
+      <div class="students-list">${studentsHtml || '<div style="opacity:.7;font-size:14.5px;padding:10px 0;">Список учеников пуст</div>'}</div>
+
+      <div class="expanded-footer">
+        <div class="expanded-footer-left">
+          <div style="width:100%">
+            <label class="field-label">Комментарий <span id="lesson-save-ind" class="modal-subtitle-note">Сохранено</span></label>
+            <textarea class="kv-textarea" placeholder="Выпишите здесь все нетривиальные моменты (напр.: «кто-то отключился и не вернулся на урок»)." oninput="updateLessonNote('${esc(l.id)}', this.value)">${esc(draft.note || l.crm?.note || '')}</textarea>
+          </div>
+          ${l.crm ? `<button class="pill-btn ${sentAt ? 'ghost' : 'white'}" onclick="sendAbsentList('${esc(l.id)}')">${icon('chat')}<span>${absentBtnText}</span></button>` : ''}
+        </div>
+        <div class="expanded-footer-right">
+          <div style="display:flex;gap:10px;flex-wrap:wrap;justify-content:flex-end;">${footerActions.join('')}</div>
+          ${isActive ? `<div style="font-size:15px;">Осталось ${formatDuration(l.endMin - nowMin)}</div>` : ''}
+        </div>
+      </div>
+
+      <div class="step-progress light" style="margin-top:20px;">
+        <div class="step-progress-track"></div>
+        <div class="step-progress-fill" style="width:${progressPct}%"></div>
+      </div>
+    `;
+  }
+
+  function rerenderExpandedLesson(lessonId) {
+    const l = lessons.find((x) => x.id === lessonId);
+    if (!l) return;
+    refreshTopModal(`lesson-${lessonId}`, (panel) => { panel.innerHTML = buildExpandedLessonHtml(l); });
+  }
+
+  // -------------------------------------------------------------------------
+  // Modals: KK Calculator, Student Note, Help
+  // -------------------------------------------------------------------------
+  function openKkModal(lessonId, cid) {
+    const l = lessons.find((x) => x.id === lessonId);
+    const st = l?.students.find((s) => s.cid === cid);
+    if (!l || !st) return;
+    kkShowMore = false;
+    pushModal(`kk-${cid}`, 'compact', buildKkHtml(l, st));
+  }
+
+  function buildKkHtml(l, st) {
+    const sd = getStudentDraft(l, st);
+    const f = sd.kkForm;
+    const addSum = calcKkTotal(f);
+    const itemRow = (it) => {
+      if (it.type === 'toggle') {
+        const active = Boolean(f[it.key]);
+        return `<div class="kk-item"><span>${esc(it.label)}</span><button class="kk-toggle ${active ? 'active' : ''}" onclick="toggleKkField('${esc(l.id)}','${esc(st.cid)}','${it.key}')">${it.value} КК</button></div>`;
+      }
+      const val = Number(f.counters?.[it.key] || 0);
+      return `<div class="kk-item"><span>${esc(it.label)}</span><div class="kk-control"><button class="kk-round" onclick="stepKkCounter('${esc(l.id)}','${esc(st.cid)}','${it.key}',-1)">−</button><span class="kk-value">${val}</span><button class="kk-round" onclick="stepKkCounter('${esc(l.id)}','${esc(st.cid)}','${it.key}',1)">+</button></div></div>`;
+    };
+
+    return `
+      <div class="modal-header">
+        <h2 class="modal-title">${esc(st.name)}</h2>
+        <span style="margin-left:auto;font-size:13.5px;color:var(--ink-soft);">Всего: ${st.coinsTotal ?? 0} КК</span>
+      </div>
+      <div style="font-size:15px;margin-bottom:12px;">Добавить: <strong>${addSum} КК</strong> · Итого за урок: <strong>${(st.coinsLesson || 0) + addSum} КК</strong></div>
+      <div class="kk-grid">
+        <div class="kk-item">
+          <span>Домашнее задание</span>
+          <div style="display:flex;gap:6px;">
+            ${[1, 2, 3].map((v) => `<button class="kk-toggle ${f.homeWork === v ? 'active' : ''}" onclick="setKkHomework('${esc(l.id)}','${esc(st.cid)}',${v})">${v} КК</button>`).join('')}
+          </div>
+        </div>
+        ${KK_ITEMS_MAIN.map(itemRow).join('')}
+        <button class="pill-btn ghost" onclick="toggleKkMore('${esc(l.id)}','${esc(st.cid)}')" style="align-self:flex-start;">
+          ${kkShowMore ? 'Скрыть дополнительные' : 'Отобразить весь список'}
+        </button>
+        ${kkShowMore ? KK_ITEMS_MORE.map(itemRow).join('') : ''}
+      </div>
+      <div style="display:flex;justify-content:flex-end;margin-top:14px;">
+        <button class="pill-btn white" onclick="saveKkToErp('${esc(l.id)}','${esc(st.cid)}')">Сохранить КК</button>
+      </div>
+    `;
+  }
+
+  function openStudentNoteModal(lessonId, cid) {
+    const l = lessons.find((x) => x.id === lessonId);
+    const st = l?.students.find((s) => s.cid === cid);
+    if (!l || !st) return;
+    const sd = getStudentDraft(l, st);
+    pushModal(`note-${cid}`, 'narrow', `
+      <div class="modal-header">
+        ${icon('comment', 'action')}
+        <h2 class="modal-title">Комментарий о ${esc(st.name)}</h2>
+        <span id="note-save-ind" class="modal-subtitle-note">Сохранено</span>
+      </div>
+      <textarea class="kv-textarea" placeholder="Укажите здесь причину отсутствия, если выбрали «Другое» или прочие пометки об этом(-й) ученике(-це)." oninput="updateStudentNote('${esc(lessonId)}','${esc(cid)}',this.value)">${esc(sd.studentNote || '')}</textarea>
+    `);
+  }
+
+  function openHelpModal() {
+    pushModal('help', 'narrow', `
+      <div class="modal-header">
+        <span class="help-circle" style="cursor:default;">?</span>
+        <h2 class="modal-title">Справка</h2>
+      </div>
+      <div style="text-align:center;line-height:1.65;font-size:15px;">
+        <p>Это <strong>счётчик предупреждений</strong>.<br>Предупреждения бывают <strong>двух</strong> видов:</p>
+        <p><span class="warn-badge normal static">${icon('tri-alert')}<span>Несрочные</span></span> — с ними <strong>можно провести</strong> урок, но они всё равно стоят вашего внимания.</p>
+        <p><span class="warn-badge urgent static">${icon('hex-alert')}<span>Срочные</span></span> — препятствующие проведению урока. Их нужно разрешить в первую очередь, <strong>до начала урока</strong>.</p>
+        <p style="margin-top:16px;">Предупреждения могут быть как для <strong>конкретного урока</strong> (напр.: нет материалов), так и для <strong>отдельного ученика</strong> в группе (напр.: закончились занятия в абонементе).</p>
+        <p style="margin-top:16px;"><strong>Нажмите</strong> на подсвеченное предупреждение, если видите его, чтобы создать <strong>обращение</strong> к админам.</p>
+      </div>
+    `);
+  }
+
+  // -------------------------------------------------------------------------
+  // Modals: Tickets, Attention, New Ticket, Ticket Chat
+  // -------------------------------------------------------------------------
+  function openTicketsModal() {
+    pushModal('tickets', '', buildTicketsHtml());
+  }
+
+  function buildTicketsHtml() {
+    purgeOldResolvedTickets();
+    const list = (store.tickets || []).filter((t) => {
+      if (t.status !== ticketFilters.status) return false;
+      if (ticketFilters.urgency !== 'all' && t.level !== ticketFilters.urgency) return false;
+      return true;
+    });
+    const ignored = new Set(store.ignoredWarnings || []);
+    const activeWarnCount = pendingWarnings.filter((w) => !ignored.has(w.id)).length;
+
+    const cards = list.length
+      ? list.map((t) => `
+          <button class="ticket-card ${t.level === 'urgent' ? 'urgent' : 'normal'}" onclick="openTicketChat('${esc(t.id)}')">
+            <span class="ticket-text">${icon(t.level === 'urgent' ? 'hex-alert' : 'tri-alert')}<span>${esc(t.title)}</span></span>
+            ${t.unread > 0 ? `<span class="ticket-unread">+${t.unread}</span>` : ''}
+          </button>
+        `).join('')
+      : `<div style="text-align:center;color:var(--ink-muted);padding:26px 0;font-size:15px;">Пока пусто</div>`;
+
+    return `
+      <div class="modal-header">
+        ${icon('ticket', 'action')}
+        <h2 class="modal-title">Ваши обращения</h2>
+      </div>
+      <div class="filters-row">
+        <select class="reason-select" onchange="setTicketFilter('status', this.value)">
+          <option value="open" ${ticketFilters.status === 'open' ? 'selected' : ''}>нерешённые</option>
+          <option value="resolved" ${ticketFilters.status === 'resolved' ? 'selected' : ''}>решённые</option>
+        </select>
+        <select class="reason-select" onchange="setTicketFilter('urgency', this.value)">
+          <option value="all" ${ticketFilters.urgency === 'all' ? 'selected' : ''}>любая срочность</option>
+          <option value="normal" ${ticketFilters.urgency === 'normal' ? 'selected' : ''}>несрочные</option>
+          <option value="urgent" ${ticketFilters.urgency === 'urgent' ? 'selected' : ''}>срочные</option>
+        </select>
+      </div>
+      ${ticketFilters.status === 'resolved' ? `<div style="font-size:13px;color:var(--ink-soft);opacity:.82;margin-bottom:14px;">Решённые обращения автоматически удаляются из кэша через 30 дней.</div>` : ''}
+      <div class="ticket-list">${cards}</div>
+      <div style="display:flex;flex-direction:column;align-items:flex-start;gap:10px;">
+        ${activeWarnCount > 0 ? `<button class="pill-btn yellow" onclick="openAttentionModal()">! Требуют внимания (${activeWarnCount})</button>` : ''}
+        <button class="pill-btn white" onclick="openNewTicketModal()">${icon('ticket-plus')}<span>Новое обращение</span></button>
+      </div>
+    `;
+  }
+
+  function openAttentionModal() {
+    pushModal('attention', '', buildAttentionHtml());
+  }
+
+  function buildAttentionHtml() {
+    const ignored = new Set(store.ignoredWarnings || []);
+    const activeCount = pendingWarnings.filter((w) => !ignored.has(w.id)).length;
+    const rows = pendingWarnings.length
+      ? pendingWarnings.map((w) => {
+          const isIgn = ignored.has(w.id);
+          if (isIgn) {
+            return `
+              <div class="ticket-card ignored">
+                <span class="ticket-text">${icon(w.level === 'urgent' ? 'hex-alert' : 'tri-alert')}<span>${esc(w.text)} — ${esc(w.groupName)}</span></span>
+                <button class="icon-btn" style="color:var(--ink-dark);" title="Вернуть из игнора" onclick="toggleIgnoreWarning('${esc(w.id)}')">${icon('eye', 'action')}</button>
+              </div>
+            `;
+          }
+          return `
+            <div class="ticket-card ${w.level === 'urgent' ? 'urgent' : 'normal'}" style="cursor:default;">
+              <span class="ticket-text">${icon(w.level === 'urgent' ? 'hex-alert' : 'tri-alert')}<span>${esc(w.text)} для ${esc(w.groupName)}</span></span>
+              <div style="display:flex;gap:4px;">
+                <button class="icon-btn" style="color:inherit;" title="Игнорировать" onclick="toggleIgnoreWarning('${esc(w.id)}')">${icon('eye-off', 'action')}</button>
+                <button class="icon-btn" style="color:inherit;" title="Создать обращение" onclick="openNewTicketFromWarning('${esc(w.id)}')">${icon('ticket-plus', 'action')}</button>
+              </div>
+            </div>
+          `;
+        }).join('')
+      : `<div style="text-align:center;color:var(--ink-muted);padding:24px 0;">Всё чисто — предупреждений нет.</div>`;
+
+    return `
+      <div class="modal-header">
+        <span style="font-size:20px;font-weight:700;">!</span>
+        <h2 class="modal-title">Требуют внимания (${activeCount})</h2>
+      </div>
+      <div class="ticket-list">${rows}</div>
+    `;
+  }
+
+  function openNewTicketFromWarning(warningId) {
+    const w = pendingWarnings.find((x) => x.id === warningId);
+    if (!w) { openNewTicketModal(); return; }
+    openNewTicketModal({
+      type: w.type,
+      group: w.groupName,
+      student: w.studentName || '',
+      sourceWarningId: w.id
+    });
+  }
+
+  function openNewTicketModal(prefill = {}) {
+    const type = prefill.type && ISSUE_TYPES[prefill.type] ? prefill.type : 'no_lessons';
+    activeTicketDraft = {
+      type,
+      group: prefill.group || (lessons[0]?.entityName || ''),
+      student: prefill.student || '',
+      sourceWarningId: prefill.sourceWarningId || null,
+      text: generateTicketText(type, prefill.group || (lessons[0]?.entityName || ''), prefill.student || ''),
+      editing: false
+    };
+    pushModal('new-ticket', '', buildNewTicketHtml());
+  }
+
+  function generateTicketText(type, group, student) {
+    const meta = ISSUE_TYPES[type] || ISSUE_TYPES.other;
+    if (type === 'no_lessons') return `${group}\n${student}\nзакончились занятия (0 ост.), передайте в продление, пожалуйста`;
+    if (type === 'frozen_came') return `${group}\n${student}\nпришёл(ла) на занятие, но стоит заморозка. Снимите, пожалуйста`;
+    return `${group ? group + '\n' : ''}${student ? student + '\n' : ''}${meta.label}`;
+  }
+
+  function buildNewTicketHtml() {
+    const d = activeTicketDraft;
+    const meta = ISSUE_TYPES[d.type] || ISSUE_TYPES.other;
+    return `
+      <div class="modal-header">
+        ${icon('ticket-plus', 'action')}
+        <h2 class="modal-title">Новое обращение</h2>
+      </div>
+      <div style="display:flex;flex-direction:column;align-items:flex-start;gap:10px;margin-bottom:18px;">
+        <select class="reason-select" onchange="changeTicketDraftType(this.value)">
+          ${Object.entries(ISSUE_TYPES).map(([k, v]) => `<option value="${k}" ${d.type === k ? 'selected' : ''}>${esc(v.label)}</option>`).join('')}
+        </select>
+        ${meta.needsGroup ? `<input class="kv-input pill" style="max-width:340px;" value="${esc(d.group)}" placeholder="Группа" oninput="activeTicketDraft.group=this.value">` : ''}
+        ${meta.needsStudent ? `<input class="kv-input pill" style="max-width:340px;" value="${esc(d.student)}" placeholder="Ученик" oninput="activeTicketDraft.student=this.value">` : ''}
+        ${meta.fixedChat ? `<select class="reason-select" disabled><option>${esc(meta.fixedChat)}</option></select>` : ''}
+      </div>
+      <div style="position:relative;margin-bottom:20px;">
+        <textarea id="ticket-draft-text" class="kv-textarea" style="background:var(--surface-row);color:var(--ink-white);min-height:110px;" ${d.editing ? '' : 'readonly'} oninput="activeTicketDraft.text=this.value">${esc(d.text)}</textarea>
+        <button class="icon-btn" style="position:absolute;top:10px;right:10px;" title="Редактировать текст" onclick="toggleTicketTextEdit()">${icon('pencil', 'action')}</button>
+      </div>
+      <div style="display:flex;justify-content:flex-end;">
+        <button class="pill-btn white" onclick="submitNewTicket()">${icon('send')}<span>Отправить</span></button>
+      </div>
+    `;
+  }
+
+  function openTicketChat(ticketId) {
+    const t = store.tickets.find((x) => x.id === ticketId);
+    if (!t) return;
+    t.unread = 0;
+    persistStore();
+    renderHeaderState();
+    pushModal(`chat-${t.id}`, '', buildTicketChatHtml(t));
+  }
+
+  function buildTicketChatHtml(t) {
+    const msgs = (t.messages || []).map((m) => `
+      <div class="chat-msg ${m.self ? 'self' : 'other'}">
+        <div class="chat-author">${m.self ? 'Вы' : esc(m.author)}</div>
+        <div class="chat-bubble">${esc(m.text)}</div>
+        <div class="chat-time">${esc(m.time)}</div>
+      </div>
+    `).join('');
+
+    return `
+      <div class="modal-header">
+        ${icon('ticket', 'action')}
+        <h2 class="modal-title">Обращение</h2>
+        <a href="https://b24-giokjj.bitrix24.ru/" target="_blank" rel="noopener" style="margin-left:auto;color:var(--ink-soft);font-size:13px;">Открыть в Б24 ↗</a>
+      </div>
+      <div class="ticket-card ${t.level === 'urgent' ? 'urgent' : 'normal'}" style="cursor:default;">
+        <span class="ticket-text">${icon(t.level === 'urgent' ? 'hex-alert' : 'tri-alert')}<span>${esc(t.title)}</span></span>
+      </div>
+      <div class="chat-thread">${msgs}</div>
+      <div class="chat-reply-row">
+        <input id="chat-reply-input" class="kv-input pill" placeholder="Ответ..." onkeydown="if(event.key==='Enter')sendTicketReply('${esc(t.id)}')">
+        <button class="send-circle" onclick="sendTicketReply('${esc(t.id)}')" aria-label="Отправить ответ">${icon('send', 'action')}</button>
+      </div>
+      <button class="pill-btn white" onclick="deleteTicket('${esc(t.id)}')">${icon('trash')}<span>Удалить обращение</span></button>
+    `;
+  }
+
+  // -------------------------------------------------------------------------
+  // Modals: Settings & External Links
+  // -------------------------------------------------------------------------
+  function openSettingsModal() {
+    const s = store.settings;
+    pushModal('settings', '', `
+      <div class="modal-header">
+        ${icon('settings', 'action')}
+        <h2 class="modal-title">Настройки</h2>
+        <span id="settings-save-ind" class="modal-subtitle-note">Сохранено</span>
+      </div>
+      <div class="settings-group">
+        <div>
+          <label class="field-label">Ссылка на вашу конференцию в Контур.Толк</label>
+          <input class="kv-input pill" value="${esc(s.talkUrl)}" placeholder="https://kvantastica.ktalk.ru/..." oninput="updateSetting('talkUrl', this.value)">
+        </div>
+        <div>
+          <label class="field-label">Хук для отправки сообщений в Битрикс24 <button class="help-circle" style="width:20px;height:20px;font-size:12px;" onclick="alert('Битрикс24 → Разработчикам → Другое → Входящий вебхук с правами log / sonet_group')">?</button></label>
+          <input class="kv-input pill" value="${esc(s.b24Webhook)}" placeholder="https://b24-giokjj.bitrix24.ru/rest/..." oninput="updateSetting('b24Webhook', this.value)">
+        </div>
+        <div class="setting-inline">
+          <span>Открывать презентацию</span>
+          <select class="reason-select" onchange="updateSetting('openPresIn', this.value)">
+            <option value="window" ${s.openPresIn === 'window' ? 'selected' : ''}>в новом окне</option>
+            <option value="tab" ${s.openPresIn === 'tab' ? 'selected' : ''}>в новой вкладке</option>
+          </select>
+        </div>
+        <div class="setting-inline">
+          <span>Открывать материалы</span>
+          <select class="reason-select" onchange="updateSetting('openMaterialsIn', this.value)">
+            <option value="tab" ${s.openMaterialsIn === 'tab' ? 'selected' : ''}>в новой вкладке</option>
+            <option value="window" ${s.openMaterialsIn === 'window' ? 'selected' : ''}>в новом окне</option>
+          </select>
+        </div>
+        <label class="setting-check">
+          <input type="checkbox" class="kv-check" ${s.autoCloseTalk ? 'checked' : ''} onchange="updateSetting('autoCloseTalk', this.checked)">
+          <span>Автоматически закрывать ссылки Контур.Толк в браузере после открытия приложения</span>
+        </label>
+        <div class="setting-inline">
+          <span>Открывать сохранённые ссылки</span>
+          <select class="reason-select" onchange="updateSetting('openLinksIn', this.value)">
+            <option value="tab" ${s.openLinksIn === 'tab' ? 'selected' : ''}>в новой вкладке</option>
+            <option value="window" ${s.openLinksIn === 'window' ? 'selected' : ''}>в новом окне</option>
+          </select>
+        </div>
+        <div class="setting-inline">
+          <span>Проверять предупреждения для уроков на</span>
+          <select class="reason-select" onchange="updateSetting('warnHorizonDays', Number(this.value))">
+            ${[1, 3, 7].map((d) => `<option value="${d}" ${Number(s.warnHorizonDays) === d ? 'selected' : ''}>${d} ${d === 1 ? 'день' : 'дня'} вперёд</option>`).join('')}
+          </select>
+        </div>
+        <div>
+          <label class="field-label">Сокращения курсов (ERP => логотип)</label>
+          <textarea class="kv-textarea" style="min-height:110px;font-size:13.5px;" oninput="updateSetting('courseRules', this.value)">${esc(s.courseRules)}</textarea>
+        </div>
+        <div style="display:flex;gap:10px;flex-wrap:wrap;padding-top:4px;">
+          <button class="pill-btn ghost" onclick="exportSettings()">Экспорт JSON</button>
+          <button class="pill-btn ghost" onclick="importSettings()">Импорт JSON</button>
+        </div>
+      </div>
+    `);
+  }
+
+  function openLinksModal() {
+    pushModal('links', 'narrow', buildLinksHtml());
+  }
+
+  function buildLinksHtml() {
+    const all = [...BUILTIN_LINKS, ...(store.customLinks || [])];
+    const mode = store.settings.openLinksIn === 'window' ? 'window' : 'tab';
+    const items = all.map((lnk) => `
+      <div class="link-card" onclick="openExternal('${esc(lnk.url)}', '${mode}')">
+        <div class="link-card-main">
+          <div class="link-card-title">${lnk.icon ? icon(lnk.icon) : ''}<span>${esc(lnk.title)}</span></div>
+          <div class="link-card-url">${esc(lnk.url)}</div>
+        </div>
+        ${lnk.builtin ? '' : `<button class="icon-btn" title="Редактировать" onclick="event.stopPropagation();openEditLinkModal('${esc(lnk.id)}')">${icon('pencil', 'action')}</button>`}
+      </div>
+    `).join('');
+    return `
+      <div class="modal-header">
+        ${icon('tab-add', 'action')}
+        <h2 class="modal-title">Открыть...</h2>
+      </div>
+      <div class="links-list">${items}</div>
+      <button class="pill-btn white" onclick="openEditLinkModal(null)">${icon('link-plus')}<span>Добавить ссылку</span></button>
+    `;
+  }
+
+  function openEditLinkModal(linkId) {
+    const existing = linkId ? store.customLinks.find((x) => x.id === linkId) : null;
+    const id = existing ? existing.id : `lnk-${Date.now()}`;
+    if (!existing) {
+      store.customLinks.push({ id, title: '', url: '' });
+      persistStore();
+    }
+    const lnk = store.customLinks.find((x) => x.id === id);
+    pushModal('edit-link', 'narrow', `
+      <div class="modal-header">
+        ${icon('pencil', 'action')}
+        <h2 class="modal-title">${existing ? 'Редактирование ссылки' : 'Новая ссылка'}</h2>
+        <span id="link-save-ind" class="modal-subtitle-note">Сохранено</span>
+      </div>
+      <div style="display:flex;flex-direction:column;gap:12px;margin-bottom:20px;">
+        <input class="kv-input" style="max-width:220px;" value="${esc(lnk.title)}" placeholder="Название" oninput="updateCustomLink('${esc(id)}','title',this.value)">
+        <input class="kv-input" value="${esc(lnk.url)}" placeholder="Ссылка" oninput="updateCustomLink('${esc(id)}','url',this.value)">
+      </div>
+      ${existing ? `<button class="pill-btn white" onclick="deleteCustomLink('${esc(id)}')">${icon('trash')}<span>Удалить</span></button>` : ''}
+    `);
+  }
+
+  // -------------------------------------------------------------------------
+  // Actions & Bridge Messaging
+  // -------------------------------------------------------------------------
+  function callBridge(type, payload) {
+    return new Promise((resolve) => {
+      if (!bridgeConnected) { resolve({ ok: false, error: 'Скрипт не подключён' }); return; }
+      const id = ++reqSeq;
+      pendingCallbacks.set(id, resolve);
+      setTimeout(() => {
+        if (pendingCallbacks.has(id)) {
+          pendingCallbacks.delete(id);
+          resolve({ ok: false, error: 'Таймаут ответа' });
+        }
+      }, 15000);
+      window.postMessage({ source: 'KVANT_UI', type, requestId: id, payload }, '*');
+    });
+  }
+
+  function fetchToday() {
+    if (!bridgeConnected) { renderAll(); return; }
+    callBridge('FETCH_TODAY', { date: selectedDate, horizonDays: store.settings.warnHorizonDays }).then((res) => {
+      if (!res || res.ok === false) return;
+      lastPayload = res;
+      if (res.scriptVersion) installedVersion = res.scriptVersion;
+      buildLessonsAndWarnings(res);
+      renderAll();
+    });
+  }
+
+  window.addEventListener('message', (event) => {
+    if (event.origin !== window.location.origin && event.origin !== 'null') return;
+    if (!event.data || event.data.source !== 'KVANT_BRIDGE') return;
+    const msg = event.data;
+
+    if (msg.type === 'BRIDGE_READY') {
+      installedVersion = msg.version || msg.payload?.version || '0.0.0';
+      if (msg.payload?.store) {
+        store = mergeDeep(defaultStore(), msg.payload.store);
+      }
+      if (!bridgeConnected) {
+        bridgeConnected = true;
+        fetchToday();
+      } else {
+        renderSystemNotices();
+      }
+    } else if (msg.requestId && pendingCallbacks.has(msg.requestId)) {
+      const cb = pendingCallbacks.get(msg.requestId);
+      pendingCallbacks.delete(msg.requestId);
+      cb(msg.payload);
+    }
+  });
+
+  // Expose handlers to inline markup
+  Object.assign(window, {
+    openDatePicker: () => {
+      const p = document.getElementById('date-picker');
+      if (p.showPicker) p.showPicker(); else p.click();
+    },
+    onDateChange: (v) => { if (v) { selectedDate = v; fetchToday(); } },
+    openHelpModal, openTicketsModal, openAttentionModal, openNewTicketModal,
+    openNewTicketFromWarning, openTicketChat, openSettingsModal, openLinksModal,
+    openEditLinkModal, openLessonModal, openKkModal, openStudentNoteModal, openExternal,
+    openLessonMaterials: (id) => {
+      const l = lessons.find((x) => x.id === id);
+      if (l?.erp?.url) openExternal(l.erp.url, store.settings.openMaterialsIn);
+    },
+    openLessonPresentation: (id) => {
+      const l = lessons.find((x) => x.id === id);
+      if (l?.erp?.detail?.presentationUrl) openExternal(l.erp.detail.presentationUrl, store.settings.openPresIn);
+    },
+    startTalkRecording: (id) => {
+      const l = lessons.find((x) => x.id === id);
+      if (!store.settings.talkUrl) { openSettingsModal(); return; }
+      const recordName = `${l?.entityName || ''} — ${l?.title || ''}`.trim();
+      callBridge('OPEN_TALK_REC', { url: store.settings.talkUrl, recordName });
+    },
+    quickAdjustKk: (lessonId, cid, delta) => {
+      const l = lessons.find((x) => x.id === lessonId);
+      const st = l?.students.find((s) => s.cid === cid);
+      if (!l || !st) return;
+      const sd = getStudentDraft(l, st);
+      sd.kkForm.counters.otherTask = Math.max(0, Number(sd.kkForm.counters.otherTask || 0) + delta);
+      persistStore();
+      rerenderExpandedLesson(lessonId);
+    },
+    toggleKkField: (lessonId, cid, key) => {
+      const l = lessons.find((x) => x.id === lessonId);
+      const st = l?.students.find((s) => s.cid === cid);
+      if (!l || !st) return;
+      const sd = getStudentDraft(l, st);
+      sd.kkForm[key] = !sd.kkForm[key];
+      persistStore();
+      refreshTopModal(`kk-${cid}`, (p) => { p.innerHTML = buildKkHtml(l, st); });
+      rerenderExpandedLesson(lessonId);
+    },
+    stepKkCounter: (lessonId, cid, key, delta) => {
+      const l = lessons.find((x) => x.id === lessonId);
+      const st = l?.students.find((s) => s.cid === cid);
+      if (!l || !st) return;
+      const sd = getStudentDraft(l, st);
+      sd.kkForm.counters[key] = Math.max(0, Number(sd.kkForm.counters[key] || 0) + delta);
+      persistStore();
+      refreshTopModal(`kk-${cid}`, (p) => { p.innerHTML = buildKkHtml(l, st); });
+      rerenderExpandedLesson(lessonId);
+    },
+    setKkHomework: (lessonId, cid, v) => {
+      const l = lessons.find((x) => x.id === lessonId);
+      const st = l?.students.find((s) => s.cid === cid);
+      if (!l || !st) return;
+      const sd = getStudentDraft(l, st);
+      sd.kkForm.homeWork = sd.kkForm.homeWork === v ? 0 : v;
+      persistStore();
+      refreshTopModal(`kk-${cid}`, (p) => { p.innerHTML = buildKkHtml(l, st); });
+      rerenderExpandedLesson(lessonId);
+    },
+    toggleKkMore: (lessonId, cid) => {
+      const l = lessons.find((x) => x.id === lessonId);
+      const st = l?.students.find((s) => s.cid === cid);
+      if (!l || !st) return;
+      kkShowMore = !kkShowMore;
+      refreshTopModal(`kk-${cid}`, (p) => { p.innerHTML = buildKkHtml(l, st); });
+    },
+    saveKkToErp: async (lessonId, cid) => {
+      const l = lessons.find((x) => x.id === lessonId);
+      const st = l?.students.find((s) => s.cid === cid);
+      if (!l || !st) return;
+      const sd = getStudentDraft(l, st);
+      const f = sd.kkForm;
+      const payloadForm = {
+        homeWork1: f.homeWork === 1 ? 1 : 0,
+        homeWork2: f.homeWork === 2 ? 1 : 0,
+        homeWork3: f.homeWork === 3 ? 1 : 0,
+        debtLesson: f.debtLesson ? 1 : 0,
+        selfTask: Number(f.counters.selfTask || 0),
+        additionalTask: Number(f.counters.additionalTask || 0),
+        spokeTask: Number(f.counters.spokeTask || 0) + Number(f.counters.otherTask || 0),
+        activeWork: f.activeWork ? 1 : 0,
+        helpStudent: f.helpStudent ? 1 : 0,
+        winMyQuiz: f.winMyQuiz ? 1 : 0,
+        testGreat: f.testGreat ? 1 : 0,
+        installApp: f.installApp ? 1 : 0,
+        homeWorkNotPasses: f.homeWorkNotPasses ? 1 : 0,
+        defendedProject: f.defendedProject ? 1 : 0
+      };
+      if (st.erpUserId && st.erpJournalId) {
+        const res = await callBridge('ERP_SAVE_COINS', { userId: st.erpUserId, journalId: st.erpJournalId, form: payloadForm });
+        if (res?.ok) { popModal(); fetchToday(); return; }
+      }
+      persistStore();
+      popModal();
+    },
+    toggleStudentPresent: (lessonId, cid, checked) => {
+      const l = lessons.find((x) => x.id === lessonId);
+      const st = l?.students.find((s) => s.cid === cid);
+      if (!l || !st) return;
+      if (checked && st.paused) {
+        if (confirm('У ученика стоит заморозка — в CRM его нельзя провести. Создать обращение админам?')) {
+          openNewTicketModal({ type: 'frozen_came', group: l.entityName, student: st.name });
+        }
+      }
+      getStudentDraft(l, st).present = checked;
+      persistStore();
+      rerenderExpandedLesson(lessonId);
+    },
+    updateStudentReason: (lessonId, cid, val) => {
+      const l = lessons.find((x) => x.id === lessonId);
+      const st = l?.students.find((s) => s.cid === cid);
+      if (!l || !st) return;
+      getStudentDraft(l, st).reasonId = val;
+      persistStore();
+      rerenderExpandedLesson(lessonId);
+    },
+    updateStudentNote: (lessonId, cid, val) => {
+      const l = lessons.find((x) => x.id === lessonId);
+      const st = l?.students.find((s) => s.cid === cid);
+      if (!l || !st) return;
+      getStudentDraft(l, st).studentNote = val;
+      persistStore(document.getElementById('note-save-ind'));
+      rerenderExpandedLesson(lessonId);
+    },
+    updateLessonNote: (lessonId, val) => {
+      getDraft(lessonId).note = val;
+      persistStore(document.getElementById('lesson-save-ind'));
+    },
+    sendAbsentList: (lessonId) => {
+      const l = lessons.find((x) => x.id === lessonId);
+      if (!l) return;
+      const absent = l.students.filter((st) => st.inCrm && !getStudentDraft(l, st).present).map((st) => st.name);
+      if (absent.length === 0 && !confirm('Все отмечены присутствующими (или никто не отмечен). Всё равно отправить?')) return;
+      store.absentSent[lessonId] = Date.now();
+      persistStore();
+      rerenderExpandedLesson(lessonId);
+    },
+    cancelLessonAction: async (lessonId) => {
+      const l = lessons.find((x) => x.id === lessonId);
+      if (!l?.crm) return;
+      const note = prompt('Причина отмены (запишется в комментарий CRM):', getDraft(lessonId).note || '');
+      if (note === null) return;
+      await callBridge('CRM_CANCEL', { lessonId: l.crm.crmId, note });
+      popModal();
+      fetchToday();
+    },
+    returnLessonAction: async (lessonId) => {
+      const l = lessons.find((x) => x.id === lessonId);
+      if (!l?.crm) return;
+      await callBridge('CRM_RETURN', { lessonId: l.crm.crmId, status: l.status });
+      popModal();
+      fetchToday();
+    },
+    conductLessonAction: async (lessonId) => {
+      const l = lessons.find((x) => x.id === lessonId);
+      if (!l) return;
+      if (l.erp && l.erp.detail?.selfServiceAllowed !== false && !l.erp.endAt) {
+        await callBridge('ERP_FINISH', { scheduleId: l.erp.scheduleId });
+      }
+      openExternal(`https://codeclassonline.s20.online/teacher/1/lesson/update?id=${l.crm.crmId}&init=1`, 'tab');
+      popModal();
+      fetchToday();
+    },
+    closeErpOnlyLesson: async (lessonId) => {
+      const l = lessons.find((x) => x.id === lessonId);
+      if (!l?.erp) return;
+      const res = await callBridge('ERP_FINISH', { scheduleId: l.erp.scheduleId });
+      if (!res?.ok) alert(`Не удалось закрыть в ERP: ${res?.error || 'ошибка'}`);
+      popModal();
+      fetchToday();
+    },
+    setTicketFilter: (k, v) => {
+      ticketFilters[k] = v;
+      refreshTopModal('tickets', (p) => { p.innerHTML = buildTicketsHtml(); });
+    },
+    toggleIgnoreWarning: (id) => {
+      store.ignoredWarnings = store.ignoredWarnings || [];
+      const i = store.ignoredWarnings.indexOf(id);
+      if (i >= 0) store.ignoredWarnings.splice(i, 1);
+      else store.ignoredWarnings.push(id);
+      persistStore();
+      renderHeaderState();
+      refreshTopModal('attention', (p) => { p.innerHTML = buildAttentionHtml(); });
+      refreshTopModal('tickets', (p) => { p.innerHTML = buildTicketsHtml(); });
+    },
+    changeTicketDraftType: (type) => {
+      activeTicketDraft.type = type;
+      activeTicketDraft.text = generateTicketText(type, activeTicketDraft.group, activeTicketDraft.student);
+      refreshTopModal('new-ticket', (p) => { p.innerHTML = buildNewTicketHtml(); });
+    },
+    toggleTicketTextEdit: () => {
+      activeTicketDraft.editing = !activeTicketDraft.editing;
+      const ta = document.getElementById('ticket-draft-text');
+      if (ta) { ta.readOnly = !activeTicketDraft.editing; if (activeTicketDraft.editing) ta.focus(); }
+    },
+    submitNewTicket: () => {
+      const d = activeTicketDraft;
+      const meta = ISSUE_TYPES[d.type] || ISSUE_TYPES.other;
+      const title = `${meta.label}${d.student ? ` у ${d.student}` : ''}${d.group ? ` для ${d.group}` : ''}`;
+      const nowStr = new Date().toLocaleString('ru-RU', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+      store.tickets.unshift({
+        id: `t-${Date.now()}`,
+        type: d.type,
+        level: meta.level,
+        status: 'open',
+        title,
+        sourceWarningId: d.sourceWarningId,
+        unread: 0,
+        messages: [{ self: true, author: 'Вы', text: d.text, time: nowStr }]
+      });
+      persistStore();
+      renderHeaderState();
+      popModal();
+    },
+    sendTicketReply: (id) => {
+      const t = store.tickets.find((x) => x.id === id);
+      const inp = document.getElementById('chat-reply-input');
+      const text = (inp?.value || '').trim();
+      if (!t || !text) return;
+      const nowStr = new Date().toLocaleString('ru-RU', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+      t.messages.push({ self: true, author: 'Вы', text, time: nowStr });
+      persistStore();
+      refreshTopModal(`chat-${t.id}`, (p) => { p.innerHTML = buildTicketChatHtml(t); });
+    },
+    deleteTicket: (id) => {
+      const t = store.tickets.find((x) => x.id === id);
+      if (!t) return;
+      if (t.status === 'open' && t.sourceWarningId && pendingWarnings.some((w) => w.id === t.sourceWarningId)) {
+        if (confirm('Проблема ещё не решена — игнорировать её предупреждение?')) {
+          if (!store.ignoredWarnings.includes(t.sourceWarningId)) store.ignoredWarnings.push(t.sourceWarningId);
+        }
+      }
+      store.tickets = store.tickets.filter((x) => x.id !== id);
+      persistStore();
+      renderHeaderState();
+      popModal();
+      refreshTopModal('tickets', (p) => { p.innerHTML = buildTicketsHtml(); });
+    },
+    updateSetting: (k, v) => {
+      store.settings[k] = v;
+      persistStore(document.getElementById('settings-save-ind'));
+      renderSystemNotices();
+      if (k === 'courseRules' && lastPayload) { buildLessonsAndWarnings(lastPayload); renderAll(); }
+    },
+    exportSettings: () => {
+      const blob = new Blob([JSON.stringify(store, null, 2)], { type: 'application/json' });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = `kvanttouch-backup-${getTodayISO()}.json`;
+      a.click();
+    },
+    importSettings: () => {
+      const inp = document.createElement('input');
+      inp.type = 'file';
+      inp.accept = 'application/json';
+      inp.onchange = async () => {
+        try {
+          const text = await inp.files[0].text();
+          store = mergeDeep(defaultStore(), JSON.parse(text));
+          persistStore();
+          popModal();
+          openSettingsModal();
+          if (lastPayload) { buildLessonsAndWarnings(lastPayload); renderAll(); }
+        } catch (e) {
+          alert('Не удалось прочитать JSON-файл.');
+        }
+      };
+      inp.click();
+    },
+    updateCustomLink: (id, key, val) => {
+      const lnk = store.customLinks.find((x) => x.id === id);
+      if (!lnk) return;
+      lnk[key] = val;
+      persistStore(document.getElementById('link-save-ind'));
+      refreshTopModal('links', (p) => { p.innerHTML = buildLinksHtml(); });
+    },
+    deleteCustomLink: (id) => {
+      store.customLinks = store.customLinks.filter((x) => x.id !== id);
+      persistStore();
+      popModal();
+      refreshTopModal('links', (p) => { p.innerHTML = buildLinksHtml(); });
+    }
+  });
+
+  // Boot
+  (async function boot() {
+    try { await document.fonts.load('100px Blocky'); } catch (e) {}
+    await document.fonts.ready;
+    blockyReady = true;
+    renderAll();
+
+    let tries = 0;
+    const t = setInterval(() => {
+      if (bridgeConnected || tries >= 6) {
+        clearInterval(t);
+        if (!bridgeConnected) renderSystemNotices();
+        return;
+      }
+      tries++;
+      window.postMessage({ source: 'KVANT_UI', type: 'PING' }, '*');
+    }, 220);
+  })();
+})();
