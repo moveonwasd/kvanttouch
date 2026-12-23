@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         ((квантtouch))
 // @namespace    https://moveonwasd.github.io/kvanttouch/
-// @version      2.0.0
+// @version      2.0.1
 // @description  Мост для синхронизации AlfaCRM, ERP Квантастика, Контур.Толк и Битрикс24 в едином интерфейсе ((квантtouch))
 // @author       Kvantastica
 // @updateURL    https://moveonwasd.github.io/kvanttouch/kvanttouch.user.js
@@ -29,15 +29,13 @@
     'use strict';
 
     const host = window.location.hostname;
-    const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info.script) ? GM_info.script.version : '2.0.0';
+    const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info.script) ? GM_info.script.version : '2.0.1';
     const STORE_KEY = 'kvant_touch_store_v2';
 
     const CRM_BASE = 'https://codeclassonline.s20.online';
     const ERP_BASE = 'https://erp.kvantastica.ru';
+    const READONLY_REASONS = new Set(['3', '4', '5', '6', '7']);
 
-    // -------------------------------------------------------------------------
-    // Helpers
-    // -------------------------------------------------------------------------
     function gmRequest(options) {
         return new Promise((resolve) => {
             try {
@@ -60,6 +58,7 @@
                             finalUrl.includes('/auth') ||
                             res.status === 401 ||
                             res.status === 403 ||
+                            res.status === 419 ||
                             (options.expectJson && text.startsWith('<'));
 
                         if (looksLikeLogin) {
@@ -100,16 +99,15 @@
         return m ? decodeURIComponent(m[1]) : null;
     }
 
-    function getDatePair(dateStr) {
-        const pad = (n) => String(n).padStart(2, '0');
-        const d = dateStr
-            ? new Date(...dateStr.split('-').map((v, i) => (i === 1 ? Number(v) - 1 : Number(v))))
-            : new Date();
-        const today = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
-        const next = new Date(d);
-        next.setDate(next.getDate() + 1);
-        const tomorrow = `${next.getFullYear()}-${pad(next.getMonth() + 1)}-${pad(next.getDate())}`;
-        return { today, tomorrow };
+    function formatIsoDate(d) {
+        const p = (n) => String(n).padStart(2, '0');
+        return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+    }
+
+    function parseIsoDate(str) {
+        if (!str) return new Date();
+        const [y, m, d] = str.split('-').map(Number);
+        return new Date(y, m - 1, d);
     }
 
     const isCrmValid = (j) => j && Array.isArray(j.collection);
@@ -125,8 +123,38 @@
     };
 
     // -------------------------------------------------------------------------
-    // CRM Popover Parser (balances & paused/frozen dates)
+    // Balanced-brace JSON extractor for ERP `app_data = {...}`
     // -------------------------------------------------------------------------
+    function extractJsonObjectAfter(src, marker) {
+        const idx = src.indexOf(marker);
+        if (idx === -1) return null;
+        const start = src.indexOf('{', idx + marker.length);
+        if (start === -1) return null;
+
+        let depth = 0;
+        let inStr = false;
+        let escaped = false;
+        for (let i = start; i < src.length; i++) {
+            const ch = src[i];
+            if (inStr) {
+                if (escaped) escaped = false;
+                else if (ch === '\\') escaped = true;
+                else if (ch === '"') inStr = false;
+                continue;
+            }
+            if (ch === '"') inStr = true;
+            else if (ch === '{') depth++;
+            else if (ch === '}') {
+                depth--;
+                if (depth === 0) {
+                    try { return JSON.parse(src.slice(start, i + 1)); }
+                    catch (e) { return null; }
+                }
+            }
+        }
+        return null;
+    }
+
     function parsePopoverHtml(html) {
         const result = { students: {}, groupId: null };
         if (!html) return result;
@@ -137,60 +165,60 @@
                 const gm = groupLink.getAttribute('href').match(/id=(\d+)/);
                 if (gm) result.groupId = gm[1];
             }
-            const items = doc.querySelectorAll('.popover-participants-container a[href*="/customer/view"], .popover-participants-container li, .popover-participants-container div');
-            items.forEach((el) => {
-                const link = el.tagName === 'A' ? el : el.querySelector('a[href*="/customer/view"]');
-                if (!link) return;
+            const links = doc.querySelectorAll('.popover-participants-container a[href*="/customer/view"]');
+            links.forEach((link) => {
                 const hm = (link.getAttribute('href') || '').match(/id=(\d+)/);
                 if (!hm) return;
                 const cid = hm[1];
-                const fullText = (el.textContent || '').replace(/\s+/g, ' ').trim();
-                const balMatch = fullText.match(/\((-?\d+)\s*ост(?:,\s*([\d.]+))?\)/i);
-                const pauseMatch = fullText.match(/\(пауза\s*([^)]+)\)/i);
+                if (result.students[cid]) return;
+
+                // Pick only the immediate row (li or parent div containing exactly this link)
+                const parent = link.closest('li') || link.parentElement;
+                const rowText = (parent && parent.querySelectorAll('a[href*="/customer/view"]').length === 1
+                    ? parent.textContent
+                    : link.textContent || ''
+                ).replace(/\s+/g, ' ').trim();
+
+                const balMatch = rowText.match(/\((-?\d+)\s*ост(?:,\s*([\d.]+))?\)/i);
+                const pauseMatch = rowText.match(/\(пауза\s*([^)]+)\)/i);
                 const isPaused = Boolean(
                     pauseMatch ||
                     link.classList.contains('text-muted') ||
-                    el.querySelector('.ion-ios-pause')
+                    (parent && parent.querySelectorAll('a[href*="/customer/view"]').length === 1 && parent.querySelector('.ion-ios-pause'))
                 );
-                if (!result.students[cid]) {
-                    result.students[cid] = {
-                        balance: balMatch ? Number(balMatch[1]) : null,
-                        balanceUntil: balMatch && balMatch[2] ? balMatch[2] : null,
-                        paused: isPaused,
-                        pauseRange: pauseMatch ? pauseMatch[1].trim() : null
-                    };
-                }
+                result.students[cid] = {
+                    balance: balMatch ? Number(balMatch[1]) : null,
+                    balanceUntil: balMatch && balMatch[2] ? balMatch[2] : null,
+                    paused: isPaused,
+                    pauseRange: pauseMatch ? pauseMatch[1].trim() : null
+                };
             });
         } catch (e) {}
         return result;
     }
 
-    // -------------------------------------------------------------------------
-    // ERP app_data Parser (materials, presentations, students, self_service)
-    // -------------------------------------------------------------------------
     function parseAppDataFromHtml(html) {
         if (!html || !html.includes('app_data')) return null;
         try {
-            const match = html.match(/app_data\s*=\s*(\{[\s\S]*?\});\s*(?:window\.|<\/script>|var\s|const\s|let\s)/);
-            if (!match) return null;
-            const appData = JSON.parse(match[1]);
+            const appData = extractJsonObjectAfter(html, 'app_data');
+            if (!appData) return null;
             const lesson = appData.lesson || {};
             const schedule = appData.schedule || {};
             const docs = [];
             ['blanks', 'finished_project', 'presentation', 'training_manual', 'workbook'].forEach((slot) => {
                 const link = lesson[`${slot}_link`] || lesson[`file_${slot}`];
-                if (link) {
-                    const isPres = slot === 'presentation';
-                    const isMan = slot === 'training_manual';
-                    const encoded = btoa(unescape(encodeURIComponent(String(link))));
-                    docs.push({
-                        slot,
-                        url: link.startsWith('http')
-                            ? `${ERP_BASE}/admin/teacher-study-document-view/?document=${encodeURIComponent(encoded)}&type=${isPres ? 'pres' : (isMan ? 'man' : slot)}`
-                            : `${ERP_BASE}${link}`,
-                        directUrl: link
-                    });
-                }
+                if (!link) return;
+                const isPres = slot === 'presentation';
+                const isMan = slot === 'training_manual';
+                const raw = String(link);
+                const encoded = btoa(unescape(encodeURIComponent(raw)));
+                docs.push({
+                    slot,
+                    url: raw.startsWith('http')
+                        ? `${ERP_BASE}/admin/teacher-study-document-view/?document=${encodeURIComponent(encoded)}&type=${isPres ? 'pres' : (isMan ? 'man' : slot)}`
+                        : `${ERP_BASE}${raw}`,
+                    directUrl: raw
+                });
             });
             const presDoc = docs.find((d) => d.slot === 'presentation') || null;
             const presentList = Array.isArray(appData.journalPresent) ? appData.journalPresent : [];
@@ -274,41 +302,40 @@
         });
     }
 
-    // -------------------------------------------------------------------------
-    // Data Fetching for Selected Date (+ Horizon for Warnings)
-    // -------------------------------------------------------------------------
-    async function fetchScheduleData(dateStr, horizonDays = 1) {
-        const { today, tomorrow } = getDatePair(dateStr);
-        const endDate = new Date(...today.split('-').map((v, i) => (i === 1 ? Number(v) - 1 : Number(v))));
-        endDate.setDate(endDate.getDate() + Math.max(1, Number(horizonDays) || 1));
-        const pad = (n) => String(n).padStart(2, '0');
-        const rangeEnd = `${endDate.getFullYear()}-${pad(endDate.getMonth() + 1)}-${pad(endDate.getDate())}`;
+    async function fetchAllErpPages(baseUrl, stopFn) {
+        let res = await gmRequest({ url: `${baseUrl}?page=1`, expectJson: true, validate: isErpValid, headers: erpHeaders });
+        if (!res.ok) return res;
+        let page = 1;
+        while (res.data?.links?.next && page < 8) {
+            const list = res.data.data || [];
+            if (stopFn && list.length > 0 && stopFn(list[list.length - 1])) break;
+            page++;
+            const nextRes = await gmRequest({ url: res.data.links.next, expectJson: true, validate: isErpValid, headers: erpHeaders });
+            if (!nextRes.ok) break;
+            res.data.data = list.concat(nextRes.data.data || []);
+            res.data.links = nextRes.data.links;
+        }
+        return res;
+    }
 
-        const [crm, erpStudyRes, erpArchiveRes] = await Promise.all([
+    async function fetchScheduleData(dateStr, horizonDays = 1) {
+        const d = parseIsoDate(dateStr);
+        const today = formatIsoDate(d);
+        const endDate = new Date(d);
+        endDate.setDate(endDate.getDate() + Math.max(1, Number(horizonDays) || 1));
+        const rangeEnd = formatIsoDate(endDate);
+
+        let [crm, erpStudy, erpArchive] = await Promise.all([
             gmRequest({
                 url: `${CRM_BASE}/teacher/1/calendar/fetch?start=${today}&end=${rangeEnd}&page=1`,
                 expectJson: true,
                 validate: isCrmValid,
                 headers: crmHeaders
             }),
-            gmRequest({
-                url: `${ERP_BASE}/api/admin/teacher/study?page=1`,
-                expectJson: true,
-                validate: isErpValid,
-                headers: erpHeaders
-            }),
-            gmRequest({
-                url: `${ERP_BASE}/api/admin/teacher/study/archive?page=1`,
-                expectJson: true,
-                validate: isErpValid,
-                headers: erpHeaders
-            })
+            fetchAllErpPages(`${ERP_BASE}/api/admin/teacher/study`, (last) => (last.date_start || '').slice(0, 10) > rangeEnd),
+            fetchAllErpPages(`${ERP_BASE}/api/admin/teacher/study/archive`, (last) => (last.date_start || '').slice(0, 10) < today)
         ]);
 
-        let erpStudy = erpStudyRes;
-        let erpArchive = erpArchiveRes;
-
-        // If ERP GM_xmlhttpRequest failed auth, use same-origin ERP tab bridge
         if ((!erpStudy.ok && erpStudy.authRequired) || (!erpArchive.ok && erpArchive.authRequired)) {
             const bridge = await callErpTabBridge('FETCH_LISTS', { today, rangeEnd });
             if (bridge) {
@@ -317,7 +344,7 @@
             }
         }
 
-        // Fetch popovers for today's CRM lessons (balances + paused flags)
+        // Fetch popovers for selected date's CRM lessons (balances + paused flags)
         const popovers = {};
         if (crm.ok && Array.isArray(crm.data.collection)) {
             const targetCrm = crm.data.collection.filter((c) => c.date === today);
@@ -327,26 +354,27 @@
                     expectJson: false,
                     headers: crmHeaders
                 });
-                if (pop.ok) {
-                    popovers[String(c.id)] = parsePopoverHtml(pop.text);
-                }
+                if (pop.ok) popovers[String(c.id)] = parsePopoverHtml(pop.text);
             }));
         }
 
-        // Fetch app_data for today's & stale ERP lessons (materials, presentation, empty groupTitle student)
+        // Fetch app_data when either study OR archive succeeded (no 16-lesson cap)
         const details = {};
         const erpPool = [
             ...(erpStudy.ok ? (erpStudy.data.data || []) : []),
             ...(erpArchive.ok ? (erpArchive.data.data || []) : [])
         ];
+        const seenSids = new Set();
         const neededDetails = erpPool.filter((e) => {
-            const d = (e.date_start || '').slice(0, 10);
-            const isTarget = d === today;
-            const isStaleAttention = d < today && e.lifecycleState !== 'completed';
-            return isTarget || isStaleAttention;
-        }).slice(0, 16);
+            const sid = String(e.scheduleId || e.id);
+            if (seenSids.has(sid)) return false;
+            const ed = (e.date_start || '').slice(0, 10);
+            const needed = ed === today || (ed < today && e.lifecycleState !== 'completed');
+            if (needed) seenSids.add(sid);
+            return needed;
+        });
 
-        if (erpStudy.ok && neededDetails.length > 0) {
+        if ((erpStudy.ok || erpArchive.ok) && neededDetails.length > 0) {
             await Promise.all(neededDetails.map(async (e) => {
                 const sid = String(e.scheduleId || e.id);
                 const page = await gmRequest({
@@ -361,20 +389,6 @@
             }));
         }
 
-        // Check Kontur.Talk session health lightly if URL provided
-        const store = GM_getValue(STORE_KEY, {});
-        let talkAuthOk = true;
-        if (store.settings && store.settings.talkUrl) {
-            try {
-                const talkOrigin = new URL(store.settings.talkUrl).origin;
-                const check = await gmRequest({
-                    url: `${talkOrigin}/api/profile`,
-                    expectJson: true
-                });
-                if (check.authRequired) talkAuthOk = false;
-            } catch (e) {}
-        }
-
         return {
             date: today,
             scriptVersion: SCRIPT_VERSION,
@@ -382,14 +396,33 @@
             erpStudy,
             erpArchive,
             popovers,
-            details,
-            talkAuthOk
+            details
         };
     }
 
     // -------------------------------------------------------------------------
     // Mutating Actions (Fresh Read Before Write!)
     // -------------------------------------------------------------------------
+    function resolveUrl(base, rawAction, fallbackPath) {
+        const act = rawAction || fallbackPath;
+        return /^https?:\/\//i.test(act) ? act : `${base}${act.startsWith('/') ? '' : '/'}${act}`;
+    }
+
+    function serializeForm(form, overridesFn) {
+        const fd = new URLSearchParams();
+        form.querySelectorAll('input, select, textarea').forEach((el) => {
+            if (!el.name || el.disabled) return;
+            if (el.type === 'submit' || el.type === 'button' || el.type === 'reset') return;
+            if (overridesFn && overridesFn(el, fd) === true) return;
+            if (el.type === 'checkbox' || el.type === 'radio') {
+                if (el.checked) fd.append(el.name, el.value || '1');
+            } else {
+                fd.append(el.name, el.value || '');
+            }
+        });
+        return fd;
+    }
+
     async function crmChangeStatus(lessonId, status) {
         return gmRequest({
             url: `${CRM_BASE}/teacher/1/calendar/status?id=${lessonId}&status=${status}`,
@@ -410,74 +443,160 @@
     }
 
     async function crmCancelWithNote(lessonId, noteText) {
-        // Fresh read calendar/update to preserve CSRF and existing fields
-        const formRes = await gmRequest({
-            url: `${CRM_BASE}/teacher/1/calendar/update?id=${lessonId}`,
-            expectJson: false,
-            headers: crmHeaders
-        });
-        if (formRes.ok && noteText) {
+        if (noteText) {
+            const formRes = await gmRequest({
+                url: `${CRM_BASE}/teacher/1/calendar/update?id=${lessonId}`,
+                expectJson: false,
+                headers: crmHeaders
+            });
+            if (!formRes.ok) return formRes;
             const doc = new DOMParser().parseFromString(formRes.text, 'text/html');
             const form = doc.querySelector('form');
             if (form) {
-                const fd = new URLSearchParams();
-                form.querySelectorAll('input, select, textarea').forEach((el) => {
-                    if (!el.name) return;
-                    if (el.type === 'checkbox' || el.type === 'radio') {
-                        if (el.checked) fd.append(el.name, el.value || '1');
-                    } else if (el.name.endsWith('[note]')) {
-                        fd.append(el.name, noteText);
-                    } else {
-                        fd.append(el.name, el.value || '');
-                    }
+                const fd = serializeForm(form, (el, out) => {
+                    if (el.name.endsWith('[note]')) { out.append(el.name, noteText); return true; }
+                    return false;
                 });
-                await gmRequest({
+                const postRes = await gmRequest({
                     method: 'POST',
-                    url: `${CRM_BASE}${form.getAttribute('action') || `/teacher/1/calendar/update?id=${lessonId}`}`,
+                    url: resolveUrl(CRM_BASE, form.getAttribute('action'), `/teacher/1/calendar/update?id=${lessonId}`),
                     data: fd.toString(),
                     headers: { ...crmHeaders, 'Content-Type': 'application/x-www-form-urlencoded' }
                 });
+                if (!postRes.ok) return postRes;
             }
         }
         return crmChangeStatus(lessonId, 2);
     }
 
-    async function erpStartLesson(scheduleId) {
+    async function crmConductLesson(lessonId, lessonData) {
+        const formRes = await gmRequest({
+            url: `${CRM_BASE}/teacher/1/lesson/update?id=${lessonId}&init=1`,
+            expectJson: false,
+            headers: crmHeaders
+        });
+        if (!formRes.ok) return formRes;
+        const doc = new DOMParser().parseFromString(formRes.text, 'text/html');
+        const form = doc.querySelector('form.lesson-done-form') || doc.querySelector('form');
+        if (!form) return { ok: false, error: 'Не найдена форма проведения в CRM' };
+
+        const studentMap = lessonData?.students || {};
+        const fd = serializeForm(form, (el, out) => {
+            if (el.name.endsWith('[note]') && typeof lessonData?.note === 'string') {
+                out.append(el.name, lessonData.note);
+                return true;
+            }
+            if (el.name.endsWith('[custom_temauroka]') && lessonData?.topic) {
+                out.append(el.name, lessonData.topic);
+                return true;
+            }
+            if (el.name.endsWith('[custom_videouroka]') && lessonData?.videoUrl) {
+                out.append(el.name, lessonData.videoUrl);
+                return true;
+            }
+            const attendMatch = el.name.match(/\[details_attends\]\[(\d+)\]/);
+            if (attendMatch) {
+                const cid = attendMatch[1];
+                if (studentMap[cid] !== undefined) {
+                    if (el.type === 'hidden') out.append(el.name, '0');
+                    else if (studentMap[cid].present) out.append(el.name, el.value || '1');
+                    return true;
+                }
+            }
+            const reasonMatch = el.name.match(/\[details_reason_ids\]\[(\d+)\]/);
+            if (reasonMatch) {
+                const cid = reasonMatch[1];
+                // Preserve read-only system reasons (3..7: freeze/pause/hold/delayed)
+                if (READONLY_REASONS.has(String(el.value))) {
+                    out.append(el.name, el.value);
+                    return true;
+                }
+                if (studentMap[cid]?.reasonId && !READONLY_REASONS.has(String(studentMap[cid].reasonId))) {
+                    out.append(el.name, String(studentMap[cid].reasonId));
+                    return true;
+                }
+            }
+            const noteMatch = el.name.match(/\[details_notes\]\[(\d+)\]/);
+            if (noteMatch) {
+                const cid = noteMatch[1];
+                if (typeof studentMap[cid]?.studentNote === 'string') {
+                    out.append(el.name, studentMap[cid].studentNote);
+                    return true;
+                }
+            }
+            return false;
+        });
+
         return gmRequest({
             method: 'POST',
-            url: `${ERP_BASE}/api/admin/teacher/study/lessons/${scheduleId}`,
-            expectJson: true,
-            headers: erpHeaders
+            url: resolveUrl(CRM_BASE, form.getAttribute('action'), `/teacher/1/lesson/update?id=${lessonId}`),
+            data: fd.toString(),
+            headers: { ...crmHeaders, 'Content-Type': 'application/x-www-form-urlencoded' }
         });
     }
 
-    async function erpFinishLesson(scheduleId) {
-        let res = await gmRequest({
-            method: 'POST',
-            url: `${ERP_BASE}/api/admin/teacher/study/lessons/${scheduleId}/finish`,
-            data: JSON.stringify({ summary_message: '', skip_summary: true }),
-            expectJson: true,
-            headers: { ...erpHeaders, 'Content-Type': 'application/json' }
-        });
-        if (!res.ok && res.status === 449) {
-            res = await gmRequest({
-                method: 'POST',
-                url: `${ERP_BASE}/api/admin/teacher/study/lessons/${scheduleId}/finish?force`,
-                data: JSON.stringify({ summary_message: '', skip_summary: true }),
-                expectJson: true,
-                headers: { ...erpHeaders, 'Content-Type': 'application/json' }
-            });
+    async function erpApiWithFallback(action, payload, xhrFn) {
+        const res = await xhrFn();
+        if (!res.ok && res.authRequired) {
+            const bridge = await callErpTabBridge(action, payload);
+            if (bridge) return bridge;
         }
         return res;
     }
 
-    async function erpSaveCoins(userId, journalId, formObj) {
-        return gmRequest({
+    async function erpStartLesson(scheduleId) {
+        return erpApiWithFallback('START', { scheduleId }, () => gmRequest({
             method: 'POST',
-            url: `${ERP_BASE}/api/admin/coin/add-form`,
-            data: JSON.stringify({ form: formObj, user_id: userId, journal_id: journalId }),
+            url: `${ERP_BASE}/api/admin/teacher/study/lessons/${scheduleId}`,
             expectJson: true,
-            headers: { ...erpHeaders, 'Content-Type': 'application/json' }
+            headers: erpHeaders
+        }));
+    }
+
+    async function erpFinishLesson(scheduleId, lessonCommunicationsEnabled) {
+        return erpApiWithFallback('FINISH', { scheduleId, lessonCommunicationsEnabled }, async () => {
+            if (lessonCommunicationsEnabled) {
+                await gmRequest({
+                    url: `${ERP_BASE}/api/admin/teacher/study/lessons/${scheduleId}/summary`,
+                    expectJson: true,
+                    headers: erpHeaders
+                });
+            }
+            let res = await gmRequest({
+                method: 'POST',
+                url: `${ERP_BASE}/api/admin/teacher/study/lessons/${scheduleId}/finish`,
+                data: JSON.stringify({ summary_message: '', skip_summary: true }),
+                expectJson: true,
+                headers: { ...erpHeaders, 'Content-Type': 'application/json' }
+            });
+            if (!res.ok && res.status === 449) {
+                res = await gmRequest({
+                    method: 'POST',
+                    url: `${ERP_BASE}/api/admin/teacher/study/lessons/${scheduleId}/finish?force`,
+                    data: JSON.stringify({ summary_message: '', skip_summary: true }),
+                    expectJson: true,
+                    headers: { ...erpHeaders, 'Content-Type': 'application/json' }
+                });
+            }
+            return res;
+        });
+    }
+
+    async function erpSaveCoins(userId, journalId, formObj) {
+        return erpApiWithFallback('SAVE_COINS', { userId, journalId, form: formObj }, async () => {
+            // Fresh read existing coins list before submitting
+            await gmRequest({
+                url: `${ERP_BASE}/api/admin/coin/list/user/${userId}/journal/${journalId}`,
+                expectJson: true,
+                headers: erpHeaders
+            });
+            return gmRequest({
+                method: 'POST',
+                url: `${ERP_BASE}/api/admin/coin/add-form`,
+                data: JSON.stringify({ form: formObj, user_id: userId, journal_id: journalId }),
+                expectJson: true,
+                headers: { ...erpHeaders, 'Content-Type': 'application/json' }
+            });
         });
     }
 
@@ -512,34 +631,29 @@
                 GM_setValue(STORE_KEY, payload);
                 send('STORE_SAVED', { ok: true }, requestId);
             } else if (type === 'FETCH_TODAY') {
-                const data = await fetchScheduleData(payload?.date, payload?.horizonDays);
-                send('TODAY_DATA', data, requestId);
+                send('TODAY_DATA', await fetchScheduleData(payload?.date, payload?.horizonDays), requestId);
+            } else if (type === 'CRM_CONDUCT') {
+                send('ACTION_RESULT', await crmConductLesson(payload.lessonId, payload.data), requestId);
             } else if (type === 'CRM_CANCEL') {
-                const res = await crmCancelWithNote(payload.lessonId, payload.note);
-                send('ACTION_RESULT', res, requestId);
+                send('ACTION_RESULT', await crmCancelWithNote(payload.lessonId, payload.note), requestId);
             } else if (type === 'CRM_RETURN') {
-                const res = await crmReturnToPlanned(payload.lessonId, payload.status);
-                send('ACTION_RESULT', res, requestId);
+                send('ACTION_RESULT', await crmReturnToPlanned(payload.lessonId, payload.status), requestId);
             } else if (type === 'ERP_START') {
-                const res = await erpStartLesson(payload.scheduleId);
-                send('ACTION_RESULT', res, requestId);
+                send('ACTION_RESULT', await erpStartLesson(payload.scheduleId), requestId);
             } else if (type === 'ERP_FINISH') {
-                const res = await erpFinishLesson(payload.scheduleId);
-                send('ACTION_RESULT', res, requestId);
+                send('ACTION_RESULT', await erpFinishLesson(payload.scheduleId, payload.lessonCommunicationsEnabled), requestId);
             } else if (type === 'ERP_SAVE_COINS') {
-                const res = await erpSaveCoins(payload.userId, payload.journalId, payload.form);
-                send('ACTION_RESULT', res, requestId);
+                send('ACTION_RESULT', await erpSaveCoins(payload.userId, payload.journalId, payload.form), requestId);
             } else if (type === 'B24_CALL') {
-                const res = await bitrixCall(payload.webhook, payload.method, payload.params);
-                send('ACTION_RESULT', res, requestId);
+                send('ACTION_RESULT', await bitrixCall(payload.webhook, payload.method, payload.params), requestId);
             } else if (type === 'OPEN_TALK_REC') {
                 const talkUrl = payload?.url;
-                if (talkUrl) {
+                if (talkUrl && /^https?:\/\//i.test(talkUrl)) {
                     const hashName = encodeURIComponent(payload.recordName || '');
                     GM_openInTab(`${talkUrl}#kvant_rec=${hashName}`, { active: true });
                     send('ACTION_RESULT', { ok: true }, requestId);
                 } else {
-                    send('ACTION_RESULT', { ok: false, error: 'Не указана ссылка на Контур.Толк' }, requestId);
+                    send('ACTION_RESULT', { ok: false, error: 'Не указана корректная ссылка на Контур.Толк' }, requestId);
                 }
             }
         });
@@ -551,17 +665,28 @@
     // ROLE 2: ERP SAME-ORIGIN WORKER
     // -------------------------------------------------------------------------
     else if (host.includes('erp.kvantastica.ru')) {
-        async function sameOriginFetch(url) {
+        function buildErpSameOriginHeaders(jsonBody) {
+            const headers = { 'Accept': 'application/json, text/plain, */*', 'X-Requested-With': 'XMLHttpRequest' };
+            if (jsonBody) headers['Content-Type'] = 'application/json';
+            const csrf = document.querySelector('meta[name="csrf-token"]');
+            if (csrf?.content) headers['X-CSRF-TOKEN'] = csrf.content;
+            const xsrf = getCookie('XSRF-TOKEN');
+            if (xsrf) headers['X-XSRF-TOKEN'] = xsrf;
+            return headers;
+        }
+
+        async function sameOriginFetch(url, opts = {}) {
             try {
-                const headers = { 'Accept': 'application/json, text/plain, */*', 'X-Requested-With': 'XMLHttpRequest' };
-                const csrf = document.querySelector('meta[name="csrf-token"]');
-                if (csrf?.content) headers['X-CSRF-TOKEN'] = csrf.content;
-                const xsrf = getCookie('XSRF-TOKEN');
-                if (xsrf) headers['X-XSRF-TOKEN'] = xsrf;
-                const res = await fetch(url, { credentials: 'same-origin', headers });
-                if (res.redirected && res.url.includes('/login')) return { ok: false, authRequired: true };
-                if (res.status === 401 || res.status === 403) return { ok: false, authRequired: true };
-                if (!res.ok) return { ok: false, unreachable: true, error: `HTTP ${res.status}` };
+                const res = await fetch(url, {
+                    method: opts.method || 'GET',
+                    credentials: 'same-origin',
+                    body: opts.body,
+                    headers: buildErpSameOriginHeaders(Boolean(opts.body))
+                });
+                if ((res.redirected && res.url.includes('/login')) || res.status === 401 || res.status === 403 || res.status === 419) {
+                    return { ok: false, authRequired: true, status: res.status };
+                }
+                if (!res.ok) return { ok: false, unreachable: res.status >= 500, status: res.status, error: `HTTP ${res.status}` };
                 const text = await res.text();
                 if (text.trim().startsWith('<')) return { ok: false, authRequired: true };
                 return { ok: true, data: JSON.parse(text) };
@@ -573,28 +698,48 @@
         async function handleErpBridge(req) {
             if (!req || !req.reqId) return;
             if (window.location.pathname.includes('/login')) {
-                GM_setValue('kvant_erp_res_v2', {
-                    reqId: req.reqId,
-                    result: {
-                        erpStudy: { ok: false, authRequired: true },
-                        erpArchive: { ok: false, authRequired: true }
-                    }
-                });
+                GM_setValue('kvant_erp_res_v2', { reqId: req.reqId, result: { ok: false, authRequired: true, erpStudy: { ok: false, authRequired: true }, erpArchive: { ok: false, authRequired: true } } });
                 return;
             }
-            const [erpStudy, erpArchive] = await Promise.all([
-                sameOriginFetch('/api/admin/teacher/study?page=1'),
-                sameOriginFetch('/api/admin/teacher/study/archive?page=1')
-            ]);
-            GM_setValue('kvant_erp_res_v2', { reqId: req.reqId, result: { erpStudy, erpArchive } });
+            const { action, payload } = req;
+            let result;
+            if (action === 'FETCH_LISTS') {
+                const [erpStudy, erpArchive] = await Promise.all([
+                    sameOriginFetch('/api/admin/teacher/study?page=1'),
+                    sameOriginFetch('/api/admin/teacher/study/archive?page=1')
+                ]);
+                result = { erpStudy, erpArchive };
+            } else if (action === 'START') {
+                result = await sameOriginFetch(`/api/admin/teacher/study/lessons/${payload.scheduleId}`, { method: 'POST' });
+            } else if (action === 'FINISH') {
+                if (payload.lessonCommunicationsEnabled) {
+                    await sameOriginFetch(`/api/admin/teacher/study/lessons/${payload.scheduleId}/summary`);
+                }
+                result = await sameOriginFetch(`/api/admin/teacher/study/lessons/${payload.scheduleId}/finish`, {
+                    method: 'POST',
+                    body: JSON.stringify({ summary_message: '', skip_summary: true })
+                });
+                if (!result.ok && result.status === 449) {
+                    result = await sameOriginFetch(`/api/admin/teacher/study/lessons/${payload.scheduleId}/finish?force`, {
+                        method: 'POST',
+                        body: JSON.stringify({ summary_message: '', skip_summary: true })
+                    });
+                }
+            } else if (action === 'SAVE_COINS') {
+                await sameOriginFetch(`/api/admin/coin/list/user/${payload.userId}/journal/${payload.journalId}`);
+                result = await sameOriginFetch('/api/admin/coin/add-form', {
+                    method: 'POST',
+                    body: JSON.stringify({ form: payload.form, user_id: payload.userId, journal_id: payload.journalId })
+                });
+            }
+            GM_setValue('kvant_erp_res_v2', { reqId: req.reqId, result });
         }
 
         const hash = window.location.hash || '';
         if (hash.includes('kvant_sync=')) {
             try {
                 const raw = decodeURIComponent(hash.split('kvant_sync=')[1]);
-                const req = JSON.parse(raw);
-                handleErpBridge(req).then(() => setTimeout(() => { try { window.close(); } catch (e) {} }, 120));
+                handleErpBridge(JSON.parse(raw)).then(() => setTimeout(() => { try { window.close(); } catch (e) {} }, 120));
             } catch (e) {}
         } else {
             GM_addValueChangeListener('kvant_erp_req_v2', (name, oldVal, newVal, remote) => {
