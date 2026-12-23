@@ -5,7 +5,7 @@
 (() => {
   'use strict';
 
-  const REQUIRED_SCRIPT_VERSION = '2.0.0';
+  const REQUIRED_SCRIPT_VERSION = '2.0.1';
   const LS_BACKUP_KEY = 'kvant_touch_store_v2_backup';
   const THIRTY_DAYS_MS = 30 * 24 * 60 * 60 * 1000;
 
@@ -78,8 +78,7 @@
       ignoredWarnings: [],
       drafts: {},       // lessonId -> { note, students: { [cid]: { present, reasonId, studentNote, kkForm } } }
       streaks: {},      // studentName/id -> number
-      absentSent: {},   // lessonId -> timestamp
-      resolvedCrm: {}
+      absentSent: {}    // lessonId -> timestamp
     };
   }
 
@@ -90,6 +89,8 @@
   let bridgeConnected = false;
   let installedVersion = null;
   let selectedDate = getTodayISO();
+  let isLoading = false;
+  let lastLoadError = null;
   let lastPayload = null;
   let lessons = [];
   let pendingWarnings = [];
@@ -100,6 +101,7 @@
   let ticketFilters = { status: 'open', urgency: 'all' };
   let activeTicketDraft = null;
   let dragStartTarget = null;
+  let toastTimer = null;
 
   // -------------------------------------------------------------------------
   // Utilities
@@ -108,6 +110,28 @@
     return String(str ?? '').replace(/[&<>"']/g, (c) => ({
       '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
     }[c]));
+  }
+
+  function safeUrl(raw) {
+    try {
+      const u = new URL(String(raw || '').trim());
+      if (u.protocol === 'http:' || u.protocol === 'https:') return u.href;
+    } catch (e) {}
+    return '';
+  }
+
+  function showToast(msg) {
+    let el = document.getElementById('kv-toast');
+    if (!el) {
+      el = document.createElement('div');
+      el.id = 'kv-toast';
+      el.className = 'toast-bar';
+      document.body.appendChild(el);
+    }
+    el.textContent = msg;
+    el.style.display = 'block';
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => { el.style.display = 'none'; }, 3000);
   }
 
   function icon(name, size = 'inline') {
@@ -204,11 +228,12 @@
   }
 
   function openExternal(url, mode) {
-    if (!url) return;
+    const clean = safeUrl(url);
+    if (!clean) { showToast('Некорректная ссылка'); return; }
     if (mode === 'window') {
-      window.open(url, '_blank', 'noopener,noreferrer,width=1280,height=800');
+      window.open(clean, '_blank', 'noopener,noreferrer,width=1280,height=800');
     } else {
-      window.open(url, '_blank', 'noopener,noreferrer');
+      window.open(clean, '_blank', 'noopener,noreferrer');
     }
   }
 
@@ -560,6 +585,10 @@
       const unclosed = crm.status === '1' && isEnded;
       const escalated = crm.status === '1' && dateStr < getTodayISO();
 
+      if (unclosed || escalated) {
+        addWarn('not_finished_erp', 'Не закрыт');
+      }
+
       result.push({
         id: `crm-${crm.crmId}`,
         crm,
@@ -635,11 +664,11 @@
 
     result.sort((a, b) => a.startMin - b.startMin);
 
-    // Auto-resolve tickets whose underlying warning vanished
+    // Auto-resolve tickets ONLY for the currently loaded date (never across date switches!)
     const activeWarnIds = new Set(warningsList.map((w) => w.id));
     let changed = false;
     store.tickets.forEach((t) => {
-      if (t.status === 'open' && t.sourceWarningId && !activeWarnIds.has(t.sourceWarningId)) {
+      if (t.status === 'open' && t.sourceWarningId && t.date === dateStr && !activeWarnIds.has(t.sourceWarningId)) {
         t.status = 'resolved';
         t.resolvedAt = Date.now();
         changed = true;
@@ -764,8 +793,12 @@
 
   function renderLessons() {
     const container = document.getElementById('lessons-container');
+    if (isLoading) {
+      container.innerHTML = `<div class="empty-state">Загрузка расписания…</div>`;
+      return;
+    }
     if (!lessons.length) {
-      container.innerHTML = `<div class="empty-state">На этот день нет уроков!</div>`;
+      container.innerHTML = `<div class="empty-state">${lastLoadError ? esc(lastLoadError) : 'На этот день нет уроков!'}</div>`;
       return;
     }
 
@@ -903,14 +936,20 @@
     });
 
     root.appendChild(layer);
-    modalStack.push({ id, layer });
+    const prevFocus = document.activeElement;
+    modalStack.push({ id, layer, prevFocus });
     if (onMount) onMount(layer);
     layer.querySelectorAll('.lesson-logo-svg').forEach(renderBlockySvg);
   }
 
   function popModal() {
     const top = modalStack.pop();
-    if (top) top.layer.remove();
+    if (top) {
+      top.layer.remove();
+      if (top.prevFocus && typeof top.prevFocus.focus === 'function') {
+        try { top.prevFocus.focus(); } catch (e) {}
+      }
+    }
   }
 
   function refreshTopModal(id, fn) {
@@ -1085,7 +1124,7 @@
         <div class="expanded-footer-left">
           <div style="width:100%">
             <label class="field-label">Комментарий <span id="lesson-save-ind" class="modal-subtitle-note">Сохранено</span></label>
-            <textarea class="kv-textarea" placeholder="Выпишите здесь все нетривиальные моменты (напр.: «кто-то отключился и не вернулся на урок»)." oninput="updateLessonNote('${esc(l.id)}', this.value)">${esc(draft.note || l.crm?.note || '')}</textarea>
+            <textarea class="kv-textarea" placeholder="Выпишите здесь все нетривиальные моменты (напр.: «кто-то отключился и не вернулся на урок»)." oninput="updateLessonNote('${esc(l.id)}', this.value)">${esc(draft.note !== undefined && draft.note !== null ? draft.note : (l.crm?.note || ''))}</textarea>
           </div>
           ${l.crm ? `<button class="pill-btn ${sentAt ? 'ghost' : 'white'}" onclick="sendAbsentList('${esc(l.id)}')">${icon('chat')}<span>${absentBtnText}</span></button>` : ''}
         </div>
@@ -1419,7 +1458,7 @@
         <div class="setting-inline">
           <span>Проверять предупреждения для уроков на</span>
           <select class="reason-select" onchange="updateSetting('warnHorizonDays', Number(this.value))">
-            ${[1, 3, 7].map((d) => `<option value="${d}" ${Number(s.warnHorizonDays) === d ? 'selected' : ''}>${d} ${d === 1 ? 'день' : 'дня'} вперёд</option>`).join('')}
+            ${[1, 3, 7].map((d) => `<option value="${d}" ${Number(s.warnHorizonDays) === d ? 'selected' : ''}>${d} ${d === 1 ? 'день' : (d < 5 ? 'дня' : 'дней')} вперёд</option>`).join('')}
           </select>
         </div>
         <div>
@@ -1442,12 +1481,12 @@
     const all = [...BUILTIN_LINKS, ...(store.customLinks || [])];
     const mode = store.settings.openLinksIn === 'window' ? 'window' : 'tab';
     const items = all.map((lnk) => `
-      <div class="link-card" onclick="openExternal('${esc(lnk.url)}', '${mode}')">
+      <div class="link-card" role="button" tabindex="0" onclick="openExternal('${esc(lnk.url)}', '${mode}')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();openExternal('${esc(lnk.url)}', '${mode}')}">
         <div class="link-card-main">
           <div class="link-card-title">${lnk.icon ? icon(lnk.icon) : ''}<span>${esc(lnk.title)}</span></div>
           <div class="link-card-url">${esc(lnk.url)}</div>
         </div>
-        ${lnk.builtin ? '' : `<button class="icon-btn" title="Редактировать" onclick="event.stopPropagation();openEditLinkModal('${esc(lnk.id)}')">${icon('pencil', 'action')}</button>`}
+        ${lnk.builtin ? '' : `<button class="icon-btn" title="Редактировать" aria-label="Редактировать" onclick="event.stopPropagation();openEditLinkModal('${esc(lnk.id)}')">${icon('pencil', 'action')}</button>`}
       </div>
     `).join('');
     return `
@@ -1462,12 +1501,9 @@
 
   function openEditLinkModal(linkId) {
     const existing = linkId ? store.customLinks.find((x) => x.id === linkId) : null;
-    const id = existing ? existing.id : `lnk-${Date.now()}`;
-    if (!existing) {
-      store.customLinks.push({ id, title: '', url: '' });
-      persistStore();
-    }
-    const lnk = store.customLinks.find((x) => x.id === id);
+    const draftId = existing ? existing.id : `lnk-${Date.now()}`;
+    const titleVal = existing ? existing.title : '';
+    const urlVal = existing ? existing.url : '';
     pushModal('edit-link', 'narrow', `
       <div class="modal-header">
         ${icon('pencil', 'action')}
@@ -1475,17 +1511,17 @@
         <span id="link-save-ind" class="modal-subtitle-note">Сохранено</span>
       </div>
       <div style="display:flex;flex-direction:column;gap:12px;margin-bottom:20px;">
-        <input class="kv-input" style="max-width:220px;" value="${esc(lnk.title)}" placeholder="Название" oninput="updateCustomLink('${esc(id)}','title',this.value)">
-        <input class="kv-input" value="${esc(lnk.url)}" placeholder="Ссылка" oninput="updateCustomLink('${esc(id)}','url',this.value)">
+        <input class="kv-input" style="max-width:220px;" value="${esc(titleVal)}" placeholder="Название" oninput="updateCustomLink('${esc(draftId)}','title',this.value)">
+        <input class="kv-input" value="${esc(urlVal)}" placeholder="Ссылка" oninput="updateCustomLink('${esc(draftId)}','url',this.value)">
       </div>
-      ${existing ? `<button class="pill-btn white" onclick="deleteCustomLink('${esc(id)}')">${icon('trash')}<span>Удалить</span></button>` : ''}
+      ${existing ? `<button class="pill-btn white" onclick="deleteCustomLink('${esc(draftId)}')">${icon('trash', 'action')}<span>Удалить</span></button>` : ''}
     `);
   }
 
   // -------------------------------------------------------------------------
   // Actions & Bridge Messaging
   // -------------------------------------------------------------------------
-  function callBridge(type, payload) {
+  function callBridge(type, payload, timeoutMs = 20000) {
     return new Promise((resolve) => {
       if (!bridgeConnected) { resolve({ ok: false, error: 'Скрипт не подключён' }); return; }
       const id = ++reqSeq;
@@ -1493,17 +1529,26 @@
       setTimeout(() => {
         if (pendingCallbacks.has(id)) {
           pendingCallbacks.delete(id);
-          resolve({ ok: false, error: 'Таймаут ответа' });
+          resolve({ ok: false, unreachable: true, error: 'Таймаут ответа от скрипта' });
         }
-      }, 15000);
+      }, timeoutMs);
       window.postMessage({ source: 'KVANT_UI', type, requestId: id, payload }, '*');
     });
   }
 
   function fetchToday() {
     if (!bridgeConnected) { renderAll(); return; }
-    callBridge('FETCH_TODAY', { date: selectedDate, horizonDays: store.settings.warnHorizonDays }).then((res) => {
-      if (!res || res.ok === false) return;
+    isLoading = true;
+    lastLoadError = null;
+    renderLessons();
+    callBridge('FETCH_TODAY', { date: selectedDate, horizonDays: store.settings.warnHorizonDays }, 35000).then((res) => {
+      isLoading = false;
+      if (!res || res.ok === false) {
+        lastLoadError = res?.error || 'Не удалось загрузить расписание';
+        showToast(lastLoadError);
+        renderAll();
+        return;
+      }
       lastPayload = res;
       if (res.scriptVersion) installedVersion = res.scriptVersion;
       buildLessonsAndWarnings(res);
@@ -1628,9 +1673,20 @@
       };
       if (st.erpUserId && st.erpJournalId) {
         const res = await callBridge('ERP_SAVE_COINS', { userId: st.erpUserId, journalId: st.erpJournalId, form: payloadForm });
-        if (res?.ok) { popModal(); fetchToday(); return; }
+        if (res?.ok) {
+          sd.kkForm = { homeWork: 0, counters: {} };
+          persistStore();
+          showToast('Кодкоины сохранены в ERP');
+          popModal();
+          fetchToday();
+          return;
+        }
+        persistStore();
+        showToast(`Не удалось сохранить в ERP: ${res?.error || 'ошибка'}. Черновик сохранён локально.`);
+        return;
       }
       persistStore();
+      showToast('Кодкоины сохранены локально (нет привязки к ERP)');
       popModal();
     },
     toggleStudentPresent: (lessonId, cid, checked) => {
@@ -1660,52 +1716,94 @@
       if (!l || !st) return;
       getStudentDraft(l, st).studentNote = val;
       persistStore(document.getElementById('note-save-ind'));
-      rerenderExpandedLesson(lessonId);
+      // Update only the filled indicator dot without thrashing the expanded modal DOM
+      const btn = document.querySelector(`.note-btn[onclick*="${CSS.escape(cid)}"]`);
+      if (btn) btn.classList.toggle('filled', Boolean(val.trim()));
     },
     updateLessonNote: (lessonId, val) => {
       getDraft(lessonId).note = val;
       persistStore(document.getElementById('lesson-save-ind'));
     },
-    sendAbsentList: (lessonId) => {
+    sendAbsentList: async (lessonId) => {
       const l = lessons.find((x) => x.id === lessonId);
       if (!l) return;
       const absent = l.students.filter((st) => st.inCrm && !getStudentDraft(l, st).present).map((st) => st.name);
-      if (absent.length === 0 && !confirm('Все отмечены присутствующими (или никто не отмечен). Всё равно отправить?')) return;
-      store.absentSent[lessonId] = Date.now();
-      persistStore();
-      rerenderExpandedLesson(lessonId);
+      if (absent.length === 0 && !confirm('Все отмечены присутствующими (или никто не отмечен). Продолжить?')) return;
+      const text = `${l.entityName} (${l.startTime})\nОтсутствуют:\n${absent.length ? absent.map((n) => `— ${n}`).join('\n') : '— все на месте'}`;
+      if (!store.settings.b24Webhook) {
+        try { await navigator.clipboard.writeText(text); } catch (e) {}
+        showToast('Список скопирован в буфер (вебхук Б24 пока не указан)');
+        return;
+      }
+      showToast('Отправка в группу Б24 будет подключена после теста вебхука');
     },
     cancelLessonAction: async (lessonId) => {
       const l = lessons.find((x) => x.id === lessonId);
       if (!l?.crm) return;
       const note = prompt('Причина отмены (запишется в комментарий CRM):', getDraft(lessonId).note || '');
       if (note === null) return;
-      await callBridge('CRM_CANCEL', { lessonId: l.crm.crmId, note });
+      const res = await callBridge('CRM_CANCEL', { lessonId: l.crm.crmId, note });
+      if (!res?.ok) { showToast(`Не удалось отменить в CRM: ${res?.error || 'ошибка'}`); return; }
+      showToast('Урок отменён в CRM');
       popModal();
       fetchToday();
     },
     returnLessonAction: async (lessonId) => {
       const l = lessons.find((x) => x.id === lessonId);
       if (!l?.crm) return;
-      await callBridge('CRM_RETURN', { lessonId: l.crm.crmId, status: l.status });
+      const res = await callBridge('CRM_RETURN', { lessonId: l.crm.crmId, status: l.status });
+      if (!res?.ok) { showToast(`Не удалось вернуть урок: ${res?.error || 'ошибка'}`); return; }
+      showToast('Урок возвращён в план');
       popModal();
       fetchToday();
     },
     conductLessonAction: async (lessonId) => {
       const l = lessons.find((x) => x.id === lessonId);
-      if (!l) return;
-      if (l.erp && l.erp.detail?.selfServiceAllowed !== false && !l.erp.endAt) {
-        await callBridge('ERP_FINISH', { scheduleId: l.erp.scheduleId });
+      if (!l?.crm) return;
+      const draft = getDraft(lessonId);
+      const studentsMap = {};
+      l.students.filter((st) => st.inCrm).forEach((st) => {
+        const sd = getStudentDraft(l, st);
+        studentsMap[st.cid] = {
+          present: sd.present,
+          reasonId: sd.reasonId,
+          studentNote: sd.studentNote
+        };
+      });
+      // Conduct in CRM FIRST so ERP is never closed while CRM stays planned
+      const crmRes = await callBridge('CRM_CONDUCT', {
+        lessonId: l.crm.crmId,
+        data: { note: draft.note, topic: l.title !== 'Неизвестно' ? l.title : '', students: studentsMap }
+      });
+      if (!crmRes?.ok) {
+        showToast(`Не удалось провести в CRM: ${crmRes?.error || 'ошибка'}`);
+        return;
       }
-      openExternal(`https://codeclassonline.s20.online/teacher/1/lesson/update?id=${l.crm.crmId}&init=1`, 'tab');
+      if (l.erp && l.erp.detail?.selfServiceAllowed !== false && !l.erp.endAt) {
+        const erpRes = await callBridge('ERP_FINISH', {
+          scheduleId: l.erp.scheduleId,
+          lessonCommunicationsEnabled: Boolean(l.erp.detail?.lessonCommunicationsEnabled)
+        });
+        if (!erpRes?.ok) {
+          showToast(`В CRM проведено, но ERP не закрылась: ${erpRes?.error || 'ошибка'}`);
+          popModal();
+          fetchToday();
+          return;
+        }
+      }
+      showToast('Урок проведён');
       popModal();
       fetchToday();
     },
     closeErpOnlyLesson: async (lessonId) => {
       const l = lessons.find((x) => x.id === lessonId);
       if (!l?.erp) return;
-      const res = await callBridge('ERP_FINISH', { scheduleId: l.erp.scheduleId });
-      if (!res?.ok) alert(`Не удалось закрыть в ERP: ${res?.error || 'ошибка'}`);
+      const res = await callBridge('ERP_FINISH', {
+        scheduleId: l.erp.scheduleId,
+        lessonCommunicationsEnabled: Boolean(l.erp.detail?.lessonCommunicationsEnabled)
+      });
+      if (!res?.ok) { showToast(`Не удалось закрыть в ERP: ${res?.error || 'ошибка'}`); return; }
+      showToast('Урок закрыт в ERP');
       popModal();
       fetchToday();
     },
@@ -1743,6 +1841,7 @@
         type: d.type,
         level: meta.level,
         status: 'open',
+        date: selectedDate,
         title,
         sourceWarningId: d.sourceWarningId,
         unread: 0,
@@ -1784,32 +1883,41 @@
     },
     exportSettings: () => {
       const blob = new Blob([JSON.stringify(store, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
-      a.href = URL.createObjectURL(blob);
+      a.href = url;
       a.download = `kvanttouch-backup-${getTodayISO()}.json`;
       a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
     },
     importSettings: () => {
       const inp = document.createElement('input');
       inp.type = 'file';
       inp.accept = 'application/json';
       inp.onchange = async () => {
+        const file = inp.files?.[0];
+        if (!file) return;
         try {
-          const text = await inp.files[0].text();
+          const text = await file.text();
           store = mergeDeep(defaultStore(), JSON.parse(text));
           persistStore();
           popModal();
           openSettingsModal();
+          showToast('Настройки импортированы');
           if (lastPayload) { buildLessonsAndWarnings(lastPayload); renderAll(); }
         } catch (e) {
-          alert('Не удалось прочитать JSON-файл.');
+          showToast('Не удалось прочитать JSON-файл');
         }
       };
       inp.click();
     },
     updateCustomLink: (id, key, val) => {
-      const lnk = store.customLinks.find((x) => x.id === id);
-      if (!lnk) return;
+      let lnk = store.customLinks.find((x) => x.id === id);
+      if (!lnk) {
+        if (!val.trim()) return;
+        lnk = { id, title: '', url: '' };
+        store.customLinks.push(lnk);
+      }
       lnk[key] = val;
       persistStore(document.getElementById('link-save-ind'));
       refreshTopModal('links', (p) => { p.innerHTML = buildLinksHtml(); });
