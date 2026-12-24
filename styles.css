@@ -97,11 +97,15 @@ button, input, textarea, select {
 
 button:focus-visible,
 a:focus-visible,
-input:focus-visible,
-textarea:focus-visible,
 select:focus-visible,
 [tabindex="0"]:focus-visible {
-  outline: 2px solid var(--accent-yellow);
+  outline: 2px solid var(--surface-active);
+  outline-offset: 2px;
+}
+
+input:focus-visible,
+textarea:focus-visible {
+  outline: 2px solid rgba(246, 233, 255, 0.55);
   outline-offset: 2px;
 }
 
