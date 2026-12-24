@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         ((квантtouch))
 // @namespace    https://moveonwasd.github.io/kvanttouch/
-// @version      2.0.2
+// @version      2.0.3
 // @description  Мост для синхронизации AlfaCRM, ERP Квантастика, Контур.Толк и Битрикс24 в едином интерфейсе ((квантtouch))
 // @author       Kvantastica
 // @updateURL    https://moveonwasd.github.io/kvanttouch/kvanttouch.user.js
@@ -29,7 +29,7 @@
     'use strict';
 
     const host = window.location.hostname;
-    const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info.script) ? GM_info.script.version : '2.0.2';
+    const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info.script) ? GM_info.script.version : '2.0.3';
     const STORE_KEY = 'kvant_touch_store_v2';
 
     const CRM_BASE = 'https://codeclassonline.s20.online';
@@ -46,8 +46,8 @@
                     timeout: options.timeout || 12000,
                     anonymous: false,
                     headers: {
-                        'Accept': options.accept || 'application/json, text/plain, */*',
-                        'X-Requested-With': 'XMLHttpRequest',
+                        'Accept': options.accept || (options.expectJson ? 'application/json, text/plain, */*' : 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8'),
+                        ...(options.expectJson !== false || options.xhr ? { 'X-Requested-With': 'XMLHttpRequest' } : {}),
                         ...(options.headers || {})
                     },
                     onload: (res) => {
@@ -125,16 +125,17 @@
     // -------------------------------------------------------------------------
     // Balanced-brace JSON extractor for ERP `app_data = {...}`
     // -------------------------------------------------------------------------
-    function extractJsonObjectAfter(src, marker) {
-        const idx = src.indexOf(marker);
-        if (idx === -1) return null;
-        const start = src.indexOf('{', idx + marker.length);
-        if (start === -1) return null;
+    function toArray(v) {
+        if (Array.isArray(v)) return v;
+        if (v && typeof v === 'object') return Object.values(v);
+        return [];
+    }
 
+    function parseBalancedJsonFrom(src, braceStart) {
         let depth = 0;
         let inStr = false;
         let escaped = false;
-        for (let i = start; i < src.length; i++) {
+        for (let i = braceStart; i < src.length; i++) {
             const ch = src[i];
             if (inStr) {
                 if (escaped) escaped = false;
@@ -147,12 +148,55 @@
             else if (ch === '}') {
                 depth--;
                 if (depth === 0) {
-                    try { return JSON.parse(src.slice(start, i + 1)); }
+                    try { return JSON.parse(src.slice(braceStart, i + 1)); }
                     catch (e) { return null; }
                 }
             }
         }
         return null;
+    }
+
+    function extractAppDataObject(html) {
+        const re = /(?:window\.|(?:var|let|const)\s+)?app_data\s*=\s*/g;
+        let match;
+        let fallbackObj = null;
+
+        while ((match = re.exec(html)) !== null) {
+            let pos = match.index + match[0].length;
+            while (pos < html.length && /\s/.test(html[pos])) pos++;
+
+            let obj = null;
+            if (html[pos] === '{') {
+                obj = parseBalancedJsonFrom(html, pos);
+            } else if (html.slice(pos, pos + 11) === 'JSON.parse(') {
+                const quotePos = pos + 11;
+                const q = html[quotePos];
+                if (q === "'" || q === '"') {
+                    let end = quotePos + 1;
+                    let esc = false;
+                    while (end < html.length) {
+                        const c = html[end];
+                        if (esc) esc = false;
+                        else if (c === '\\') esc = true;
+                        else if (c === q) break;
+                        end++;
+                    }
+                    const raw = html.slice(quotePos + 1, end);
+                    try {
+                        const unesc = q === '"' ? JSON.parse(`"${raw}"`) : raw.replace(/\\'/g, "'").replace(/\\\\/g, '\\');
+                        obj = JSON.parse(unesc);
+                    } catch (e) { obj = null; }
+                }
+            }
+
+            if (obj && typeof obj === 'object') {
+                if (obj.schedule || obj.lesson || obj.stages || obj.journalPresent || obj.journalMarked || obj.journalsNot) {
+                    return obj;
+                }
+                if (!fallbackObj && Object.keys(obj).length > 0) fallbackObj = obj;
+            }
+        }
+        return fallbackObj;
     }
 
     function parsePopoverHtml(html) {
@@ -200,29 +244,48 @@
     function parseAppDataFromHtml(html) {
         if (!html || !html.includes('app_data')) return null;
         try {
-            const appData = extractJsonObjectAfter(html, 'app_data');
+            const appData = extractAppDataObject(html);
             if (!appData) return null;
             const lesson = appData.lesson || {};
             const schedule = appData.schedule || {};
             const docs = [];
-            ['blanks', 'finished_project', 'presentation', 'training_manual', 'workbook'].forEach((slot) => {
-                const link = lesson[`${slot}_link`] || lesson[`file_${slot}`];
-                if (!link) return;
+            const seenUrls = new Set();
+
+            const pushDoc = (slot, rawLink) => {
+                if (!rawLink) return;
+                const raw = String(rawLink).trim();
+                if (!raw || seenUrls.has(raw)) return;
+                seenUrls.add(raw);
                 const isPres = slot === 'presentation';
                 const isMan = slot === 'training_manual';
-                const raw = String(link);
                 const encoded = btoa(unescape(encodeURIComponent(raw)));
                 docs.push({
                     slot,
                     url: raw.startsWith('http')
                         ? `${ERP_BASE}/admin/teacher-study-document-view/?document=${encodeURIComponent(encoded)}&type=${isPres ? 'pres' : (isMan ? 'man' : slot)}`
-                        : `${ERP_BASE}${raw}`,
+                        : `${ERP_BASE}${raw.startsWith('/') ? '' : '/'}${raw}`,
                     directUrl: raw
                 });
+            };
+
+            ['blanks', 'finished_project', 'presentation', 'training_manual', 'workbook'].forEach((slot) => {
+                pushDoc(slot, lesson[`${slot}_link`] || lesson[`file_${slot}`] || appData[`${slot}_link`] || appData[`file_${slot}`]);
             });
+
+            // Also support array-style documents/materials if returned by newer ERP templates
+            toArray(lesson.documents || appData.documents).forEach((d) => {
+                if (!d) return;
+                pushDoc(d.type || d.slot || 'doc', d.url || d.link || d.file);
+            });
+
             const presDoc = docs.find((d) => d.slot === 'presentation') || null;
-            const presentList = Array.isArray(appData.journalPresent) ? appData.journalPresent : (Array.isArray(appData.journalMarked) ? appData.journalMarked : []);
-            const absentList = Array.isArray(appData.journalsNot) ? appData.journalsNot : [];
+            const stagesArr = toArray(appData.stages);
+            const presentList = toArray(appData.journalPresent).length > 0
+                ? toArray(appData.journalPresent)
+                : toArray(appData.journalMarked);
+            const absentList = toArray(appData.journalsNot).length > 0
+                ? toArray(appData.journalsNot)
+                : toArray(appData.journalNot);
 
             const extractErpStudentName = (s) => {
                 const u = s.user || s.student || {};
@@ -231,6 +294,27 @@
                 return [u.last_name || s.last_name, u.first_name || s.first_name, u.middle_name || s.middle_name].filter(Boolean).join(' ').trim();
             };
 
+            const students = [
+                ...presentList.map((s) => ({ ...s, connected: true })),
+                ...absentList.map((s) => ({ ...s, connected: false }))
+            ].map((s) => ({
+                userId: s.user_id || s.user?.id || null,
+                journalId: s.id || null,
+                name: extractErpStudentName(s),
+                connected: s.connected,
+                coinsTotal: s.coins ?? s.total_coins ?? 0,
+                coinsLesson: s.coinsLesson ?? s.lesson_coins ?? 0
+            })).filter((s) => s.name);
+
+            const hasKnownPayload = Boolean(
+                appData.schedule ||
+                appData.lesson ||
+                stagesArr.length > 0 ||
+                docs.length > 0 ||
+                students.length > 0
+            );
+            if (!hasKnownPayload) return null;
+
             return {
                 scheduleId: String(schedule.id || ''),
                 flag: Boolean(schedule.flag),
@@ -238,20 +322,13 @@
                 startAt: schedule.start_at || null,
                 endAt: schedule.end_at || null,
                 lessonCommunicationsEnabled: Boolean(appData.lessonCommunicationsEnabled),
-                hasLessonData: Boolean(lesson.title),
-                hasMaterials: docs.length > 0 || (Array.isArray(appData.stages) && appData.stages.length > 0),
+                hasLessonData: Boolean(lesson.title || docs.length > 0 || stagesArr.length > 0),
+                hasMaterials: docs.length > 0 || stagesArr.length > 0,
                 presentationUrl: presDoc ? presDoc.url : null,
                 materialsCount: docs.length,
-                stagesCount: Array.isArray(appData.stages) ? appData.stages.length : 0,
-                students: [...presentList.map((s) => ({ ...s, connected: true })), ...absentList.map((s) => ({ ...s, connected: false }))]
-                    .map((s) => ({
-                        userId: s.user_id || s.user?.id || null,
-                        journalId: s.id || null,
-                        name: extractErpStudentName(s),
-                        connected: s.connected,
-                        coinsTotal: s.coins ?? s.total_coins ?? 0,
-                        coinsLesson: s.coinsLesson ?? s.lesson_coins ?? 0
-                    }))
+                stagesCount: stagesArr.length,
+                students,
+                _keys: Object.keys(appData)
             };
         } catch (e) {
             return null;
