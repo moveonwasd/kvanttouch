@@ -740,6 +740,32 @@
       });
     }
 
+    // Pass 2: Pair remaining unmatched CRM lessons with unmatched ERP lessons
+    // that have empty groupTitle and the exact same start time (±5 min)
+    for (const r of result) {
+      if (!r.crm || r.erp) continue;
+      const timeOnlyCandidates = erpItems.filter((e) =>
+        !usedErp.has(e.scheduleId) &&
+        e.date === dateStr &&
+        !e.groupTitle &&
+        Math.abs(r.crm.startMin - e.startMin) <= 5
+      );
+      if (timeOnlyCandidates.length === 1) {
+        const erp = timeOnlyCandidates[0];
+        usedErp.add(erp.scheduleId);
+        r.erp = erp;
+        const badge = extractCourseBadge(erp);
+        r.course = badge.course;
+        r.num = badge.num;
+        r.title = cleanErpTitle(erp);
+        if (r.status !== '2') {
+          r.warnings = r.warnings.filter((w) => w.type !== 'no_erp');
+          const wi = warningsList.findIndex((w) => w.lessonId === r.id && w.type === 'no_erp');
+          if (wi >= 0) warningsList.splice(wi, 1);
+        }
+      }
+    }
+
     // Unmatched ERP lessons ("Нет в CRM")
     for (const erp of erpItems) {
       if (usedErp.has(erp.scheduleId)) continue;
@@ -935,15 +961,17 @@
     const isToday = selectedDate === getTodayISO();
     const html = [];
 
-    lessons.forEach((l, i) => {
-      // Break indicator between consecutive non-stale lessons
-      if (i > 0 && l.startMin >= 0 && lessons[i - 1].startMin >= 0) {
-        const prev = lessons[i - 1];
-        const gap = l.startMin - prev.endMin;
+    // Helper: find previous non-canceled, non-stale lesson for real break calculation
+    let prevRealLesson = null;
+
+    lessons.forEach((l) => {
+      // Break indicator spans across canceled lessons (you don't wake up from break for a canceled lesson!)
+      if (prevRealLesson && l.startMin >= 0 && l.status !== '2') {
+        const gap = l.startMin - prevRealLesson.endMin;
         if (gap >= 15) {
-          if (isToday && nowMin >= prev.endMin && nowMin < l.startMin) {
+          if (isToday && nowMin >= prevRealLesson.endMin && nowMin < l.startMin) {
             const left = l.startMin - nowMin;
-            const pct = Math.min(100, Math.max(4, Math.round(((nowMin - prev.endMin) / gap) * 100)));
+            const pct = Math.min(100, Math.max(4, Math.round(((nowMin - prevRealLesson.endMin) / gap) * 100)));
             html.push(`
               <div class="break-active">
                 <span class="break-active-label">${icon('zzz')}<span>Осталось ${formatDuration(left)}</span></span>
@@ -963,6 +991,9 @@
             `);
           }
         }
+      }
+      if (l.startMin >= 0 && l.status !== '2') {
+        prevRealLesson = l;
       }
 
       const isActive = l.viewMode === 'active';
@@ -1691,7 +1722,10 @@
     const msg = event.data;
 
     if (msg.type === 'BRIDGE_READY') {
-      installedVersion = msg.version || msg.payload?.version || '0.0.0';
+      const incomingVer = msg.version || msg.payload?.version || '0.0.0';
+      if (!installedVersion || compareSemver(incomingVer, installedVersion) > 0) {
+        installedVersion = incomingVer;
+      }
       if (msg.payload?.store) {
         store = mergeDeep(defaultStore(), msg.payload.store);
       }
