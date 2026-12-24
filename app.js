@@ -5,7 +5,7 @@
 (() => {
   'use strict';
 
-  const REQUIRED_SCRIPT_VERSION = '2.0.3';
+  const REQUIRED_SCRIPT_VERSION = '2.0.4';
   const LS_BACKUP_KEY = 'kvant_touch_store_v2_backup';
   const THIRTY_DAYS_MS = 30 * 24 * 60 * 60 * 1000;
 
@@ -556,9 +556,7 @@
       const ds = (e.date_start || '').slice(0, 10);
       const ts = (e.date_start || '').slice(11, 16);
       if (!ds) return;
-      const isTarget = ds === dateStr;
-      const isStale = isViewingToday && !fromArchive && ds < dateStr;
-      if (!isTarget && !isStale) return;
+      if (ds !== dateStr) return;
       const sid = String(e.scheduleId || e.id);
       if (!erpMap.has(sid) || fromArchive) {
         erpMap.set(sid, {
@@ -571,7 +569,7 @@
           current: e.current,
           max: e.max,
           date: ds,
-          isStale,
+          isStale: false,
           startTime: ts,
           startMin: timeToMin(ts),
           flag: Boolean(e.flag),
