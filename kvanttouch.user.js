@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         ((квантtouch))
 // @namespace    https://moveonwasd.github.io/kvanttouch/
-// @version      2.0.4
+// @version      2.0.5
 // @description  Мост для синхронизации AlfaCRM, ERP Квантастика, Контур.Толк и Битрикс24 в едином интерфейсе ((квантtouch))
 // @author       Kvantastica
 // @updateURL    https://moveonwasd.github.io/kvanttouch/kvanttouch.user.js
@@ -29,7 +29,7 @@
     'use strict';
 
     const host = window.location.hostname;
-    const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info.script) ? GM_info.script.version : '2.0.4';
+    const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info.script) ? GM_info.script.version : '2.0.5';
     const STORE_KEY = 'kvant_touch_store_v2';
 
     const CRM_BASE = 'https://codeclassonline.s20.online';
@@ -279,7 +279,7 @@
             });
 
             const presDoc = docs.find((d) => d.slot === 'presentation') || null;
-            const stagesArr = toArray(appData.stages);
+            const stagesArr = toArray(appData.stages).length > 0 ? toArray(appData.stages) : toArray(lesson.stages);
             const presentList = toArray(appData.journalPresent).length > 0
                 ? toArray(appData.journalPresent)
                 : toArray(appData.journalMarked);
@@ -289,17 +289,23 @@
 
             const extractErpStudentName = (s) => {
                 const u = s.user || s.student || {};
-                const full = u.name || u.full_name || s.full_name || s.fio || s.student_name || s.name || '';
-                if (full && String(full).trim()) return String(full).trim();
-                return [u.last_name || s.last_name, u.first_name || s.first_name, u.middle_name || s.middle_name].filter(Boolean).join(' ').trim();
+                const last = String(u.last_name || s.last_name || '').trim();
+                const first = String(u.first_name || s.first_name || '').trim();
+                const middle = String(u.middle_name || s.middle_name || '').trim();
+                const rawName = String(u.name || u.full_name || s.full_name || s.fio || s.student_name || s.name || '').trim();
+                if (last && rawName && !rawName.toLowerCase().includes(last.toLowerCase())) {
+                    return [last, rawName, middle].filter(Boolean).join(' ').trim();
+                }
+                if (rawName) return rawName;
+                return [last, first, middle].filter(Boolean).join(' ').trim();
             };
 
             const students = [
                 ...presentList.map((s) => ({ ...s, connected: true })),
                 ...absentList.map((s) => ({ ...s, connected: false }))
             ].map((s) => ({
-                userId: s.user_id || s.user?.id || null,
-                journalId: s.id || null,
+                userId: s.user_id || s.user?.id || s.id || null,
+                journalId: s.journalId || s.journal_id || s.id || null,
                 name: extractErpStudentName(s),
                 connected: s.connected,
                 coinsTotal: s.coins ?? s.total_coins ?? 0,
@@ -468,7 +474,14 @@
                 });
                 if (page.ok) {
                     const parsed = parseAppDataFromHtml(page.text);
-                    if (parsed) details[sid] = parsed;
+                    if (parsed) {
+                        details[sid] = parsed;
+                        if (!parsed.hasMaterials || parsed.students.length === 0) {
+                            console.warn(`[kvanttouch] ERP ${sid}: mats=${parsed.materialsCount} stages=${parsed.stagesCount} students=${parsed.students.length}`, parsed._keys);
+                        }
+                    } else {
+                        console.warn(`[kvanttouch] ERP ${sid}: failed to parse app_data (htmlLen=${(page.text || '').length})`);
+                    }
                 }
             }));
         }
