@@ -5,7 +5,7 @@
 (() => {
   'use strict';
 
-  const REQUIRED_SCRIPT_VERSION = '2.0.2';
+  const REQUIRED_SCRIPT_VERSION = '2.0.3';
   const LS_BACKUP_KEY = 'kvant_touch_store_v2_backup';
   const THIRTY_DAYS_MS = 30 * 24 * 60 * 60 * 1000;
 
@@ -689,8 +689,11 @@
           if (Math.abs(crm.startMin - matchedErp.startMin) > 5) {
             addWarn('time_mismatch', `Время ERP: ${matchedErp.startTime}`);
           }
-          if (matchedErp.detail && !matchedErp.detail.hasMaterials) {
+          if (matchedErp.detail && matchedErp.detail.hasLessonData && !matchedErp.detail.hasMaterials) {
             addWarn('no_materials', 'Нет материалов');
+          }
+          if (matchedErp.detail && !matchedErp.detail.hasMaterials && erpStudents.length === 0) {
+            console.warn('[kvanttouch] ERP detail parsed empty for', matchedErp.scheduleId, 'keys:', matchedErp.detail._keys || []);
           }
           if (rosterMismatch) {
             addWarn('roster_mismatch', 'Списки учеников расходятся');
@@ -1191,6 +1194,7 @@
       headBtns.push(`<button class="pill-btn white" onclick="openLessonPresentation('${esc(l.id)}')">${icon('pres')}<span>Презентация</span></button>`);
     }
 
+    const erpRosterLoaded = Boolean(l.erp?.detail?.students?.length > 0);
     const studentsHtml = (l.students || []).map((st) => {
       const sd = getStudentDraft(l, st);
       const kkSum = (st.coinsLesson || 0) + calcKkTotal(sd.kkForm);
@@ -1201,7 +1205,7 @@
         : '';
       const streakChip = st.streak > 0 ? `<span class="meta-chip">${icon('flame')}<span>${st.streak}</span></span>` : '';
       const pauseChip = st.paused ? `<span class="meta-chip">${icon('snow')}<span>Заморозка</span></span>` : '';
-      const mismatchChip = !st.inErp
+      const mismatchChip = erpRosterLoaded && !st.inErp
         ? `<span class="warn-badge normal static">${icon('tri-alert')}<span>Нет в ERP</span></span>`
         : (!st.inCrm ? `<span class="warn-badge normal static">${icon('tri-alert')}<span>Нет в CRM</span></span>` : '');
 
