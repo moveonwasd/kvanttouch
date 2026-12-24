@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         ((квантtouch))
 // @namespace    https://moveonwasd.github.io/kvanttouch/
-// @version      2.0.1
+// @version      2.0.2
 // @description  Мост для синхронизации AlfaCRM, ERP Квантастика, Контур.Толк и Битрикс24 в едином интерфейсе ((квантtouch))
 // @author       Kvantastica
 // @updateURL    https://moveonwasd.github.io/kvanttouch/kvanttouch.user.js
@@ -29,7 +29,7 @@
     'use strict';
 
     const host = window.location.hostname;
-    const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info.script) ? GM_info.script.version : '2.0.1';
+    const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info.script) ? GM_info.script.version : '2.0.2';
     const STORE_KEY = 'kvant_touch_store_v2';
 
     const CRM_BASE = 'https://codeclassonline.s20.online';
@@ -221,8 +221,15 @@
                 });
             });
             const presDoc = docs.find((d) => d.slot === 'presentation') || null;
-            const presentList = Array.isArray(appData.journalPresent) ? appData.journalPresent : [];
+            const presentList = Array.isArray(appData.journalPresent) ? appData.journalPresent : (Array.isArray(appData.journalMarked) ? appData.journalMarked : []);
             const absentList = Array.isArray(appData.journalsNot) ? appData.journalsNot : [];
+
+            const extractErpStudentName = (s) => {
+                const u = s.user || s.student || {};
+                const full = u.name || u.full_name || s.full_name || s.fio || s.student_name || s.name || '';
+                if (full && String(full).trim()) return String(full).trim();
+                return [u.last_name || s.last_name, u.first_name || s.first_name, u.middle_name || s.middle_name].filter(Boolean).join(' ').trim();
+            };
 
             return {
                 scheduleId: String(schedule.id || ''),
@@ -240,10 +247,10 @@
                     .map((s) => ({
                         userId: s.user_id || s.user?.id || null,
                         journalId: s.id || null,
-                        name: s.user?.name || s.name || '',
+                        name: extractErpStudentName(s),
                         connected: s.connected,
-                        coinsTotal: s.coins ?? 0,
-                        coinsLesson: s.coinsLesson ?? 0
+                        coinsTotal: s.coins ?? s.total_coins ?? 0,
+                        coinsLesson: s.coinsLesson ?? s.lesson_coins ?? 0
                     }))
             };
         } catch (e) {
