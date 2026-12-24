@@ -1594,10 +1594,6 @@
             ${[1, 3, 7].map((d) => `<option value="${d}" ${Number(s.warnHorizonDays) === d ? 'selected' : ''}>${d} ${d === 1 ? 'день' : (d < 5 ? 'дня' : 'дней')} вперёд</option>`).join('')}
           </select>
         </div>
-        <div>
-          <label class="field-label">Соответствие имён учеников (CRM => ERP, для опечаток и разных фамилий)</label>
-          <textarea class="kv-textarea" style="min-height:74px;font-size:13.5px;" placeholder="Иванова Мария => Петрова Мария" oninput="updateSetting('studentAliases', this.value)">${esc(s.studentAliases || '')}</textarea>
-        </div>
         <div style="display:flex;gap:10px;flex-wrap:wrap;padding-top:4px;">
           <button class="pill-btn ghost" onclick="exportSettings()">Экспорт JSON</button>
           <button class="pill-btn ghost" onclick="importSettings()">Импорт JSON</button>
