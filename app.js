@@ -17,18 +17,23 @@
     { id: 'base', title: 'База Крылова', url: 'https://base-by-krylov.ru/space/', icon: 'list', builtin: true }
   ];
 
-  const DEFAULT_COURSE_RULES = [
-    'High Online => HIGH',
-    'Middle Online => MIDDLE',
-    'Junior Online => JUNIOR',
-    'Senior Online => SENIOR',
-    'Графический дизайн => ДИЗАЙН',
-    'Нейросети => НЕЙРО',
-    'Python => PYTHON',
-    'Roblox => ROBLOX',
-    'Scratch => SCRATCH',
-    'Unity => UNITY'
-  ].join('\n');
+  const COURSE_RULES = [
+    { pattern: 'High Online', code: 'HIGH' },
+    { pattern: 'Middle Online', code: 'MIDDLE' },
+    { pattern: 'Junior Online', code: 'JUNIOR' },
+    { pattern: 'Senior Online', code: 'SENIOR' },
+    { pattern: 'Графический дизайн', code: 'ДИЗАЙН' },
+    { pattern: 'Нейросети', code: 'НЕЙРО' },
+    { pattern: 'Python', code: 'PYTHON' },
+    { pattern: 'Roblox', code: 'ROBLOX' },
+    { pattern: 'Scratch', code: 'SCRATCH' },
+    { pattern: 'Unity', code: 'UNITY' },
+    { pattern: 'Blender', code: '3D' },
+    { pattern: '3D', code: '3D' },
+    { pattern: 'Minecraft', code: 'MC' },
+    { pattern: 'Stencyl', code: 'STENCYL' },
+    { pattern: 'Web', code: 'WEB' }
+  ];
 
   const KK_ITEMS_MAIN = [
     { key: 'debtLesson', label: 'Отработка урока', type: 'toggle', value: 2 },
@@ -71,7 +76,6 @@
         openLinksIn: 'tab',
         autoCloseTalk: true,
         warnHorizonDays: 1,
-        courseRules: DEFAULT_COURSE_RULES,
         studentAliases: ''
       },
       customLinks: [],
@@ -135,8 +139,41 @@
     toastTimer = setTimeout(() => { el.style.display = 'none'; }, 3000);
   }
 
+  const PH_ICON_MAP = {
+    'tab-add': 'ph-bold ph-plus-square',
+    'ticket': 'ph-fill ph-ticket',
+    'tickets-stack': 'ph-fill ph-tickets',
+    'ticket-plus': 'ph-fill ph-ticket',
+    'settings': 'ph-bold ph-gear-six',
+    'hex-alert': 'ph-fill ph-warning-octagon',
+    'tri-alert': 'ph-fill ph-warning',
+    'user': 'ph-fill ph-user',
+    'users': 'ph-fill ph-users',
+    'clock': 'ph-fill ph-clock',
+    'doc': 'ph-fill ph-file-text',
+    'rec': 'ph-bold ph-record',
+    'pres': 'ph-bold ph-presentation-chart',
+    'check': 'ph-bold ph-check',
+    'ban': 'ph-bold ph-prohibit',
+    'zzz': 'ph-bold ph-moon-stars',
+    'chevron': 'ph-bold ph-caret-down',
+    'flame': 'ph-fill ph-flame',
+    'snow': 'ph-bold ph-snowflake',
+    'comment': 'ph-fill ph-chat-circle-dots',
+    'pencil': 'ph-fill ph-pencil-simple',
+    'send': 'ph-fill ph-paper-plane-tilt',
+    'trash': 'ph-fill ph-trash',
+    'eye': 'ph-bold ph-eye',
+    'eye-off': 'ph-bold ph-eye-slash',
+    'link-plus': 'ph-bold ph-link-simple',
+    'chat': 'ph-fill ph-chat-teardrop-text',
+    'list': 'ph-bold ph-list-bullets',
+    'quiz': 'ph-fill ph-question'
+  };
+
   function icon(name, size = 'inline') {
-    return `<svg class="icon icon-${size}" aria-hidden="true"><use href="#i-${name}"/></svg>`;
+    const cls = PH_ICON_MAP[name] || 'ph-bold ph-dot';
+    return `<i class="${cls} icon icon-${size}" aria-hidden="true"></i>`;
   }
 
   function getTodayISO() {
@@ -322,18 +359,10 @@
   }
 
   // -------------------------------------------------------------------------
-  // Course Rules & Title Cleaning
+  // Built-in Course Rules & Title Cleaning
   // -------------------------------------------------------------------------
   function parseCourseRules() {
-    return (store.settings.courseRules || DEFAULT_COURSE_RULES)
-      .split('\n')
-      .map((l) => l.trim())
-      .filter((l) => l.includes('=>'))
-      .map((l) => {
-        const [pattern, code] = l.split('=>').map((s) => s.trim());
-        return { pattern, code: code.toUpperCase() };
-      })
-      .filter((r) => r.pattern && r.code);
+    return COURSE_RULES;
   }
 
   function extractCourseBadge(erp) {
@@ -1566,10 +1595,6 @@
           </select>
         </div>
         <div>
-          <label class="field-label">Сокращения курсов (ERP => логотип)</label>
-          <textarea class="kv-textarea" style="min-height:110px;font-size:13.5px;" oninput="updateSetting('courseRules', this.value)">${esc(s.courseRules)}</textarea>
-        </div>
-        <div>
           <label class="field-label">Соответствие имён учеников (CRM => ERP, для опечаток и разных фамилий)</label>
           <textarea class="kv-textarea" style="min-height:74px;font-size:13.5px;" placeholder="Иванова Мария => Петрова Мария" oninput="updateSetting('studentAliases', this.value)">${esc(s.studentAliases || '')}</textarea>
         </div>
@@ -1987,7 +2012,7 @@
       store.settings[k] = v;
       persistStore(document.getElementById('settings-save-ind'));
       renderSystemNotices();
-      if ((k === 'courseRules' || k === 'studentAliases') && lastPayload) { buildLessonsAndWarnings(lastPayload); renderAll(); }
+      if (k === 'studentAliases' && lastPayload) { buildLessonsAndWarnings(lastPayload); renderAll(); }
     },
     exportSettings: () => {
       const blob = new Blob([JSON.stringify(store, null, 2)], { type: 'application/json' });
