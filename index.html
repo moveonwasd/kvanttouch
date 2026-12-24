@@ -4,126 +4,11 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>((квантtouch))</title>
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@phosphor-icons/web@2.1.1/src/fill/style.css">
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@phosphor-icons/web@2.1.1/src/bold/style.css">
   <link rel="stylesheet" href="./styles.css">
 </head>
 <body>
-
-  <!-- Inline SVG Sprite (sharp, zero-CDN icons matching Figma) -->
-  <svg xmlns="http://www.w3.org/2000/svg" style="display:none" aria-hidden="true">
-    <symbol id="i-tab-add" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-      <rect x="3" y="4" width="18" height="16" rx="2"/>
-      <path d="M3 8h18" fill="currentColor"/>
-      <rect x="3" y="4" width="18" height="4" fill="currentColor" stroke="none"/>
-      <path d="M12 11v6M9 14h6"/>
-    </symbol>
-    <symbol id="i-ticket" viewBox="0 0 24 24" fill="currentColor">
-      <path d="M3 7a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v3a2 2 0 0 0 0 4v3a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-3a2 2 0 0 0 0-4V7Z"/>
-    </symbol>
-    <symbol id="i-tickets-stack" viewBox="0 0 24 24" fill="currentColor">
-      <path d="M6 5.5 18.2 3a1.5 1.5 0 0 1 1.8 1.2l.4 2.1H6Z" opacity="0.72"/>
-      <path d="M3 9a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v2.4a2.1 2.1 0 0 0 0 4.2V18a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-2.4a2.1 2.1 0 0 0 0-4.2V9Z"/>
-    </symbol>
-    <symbol id="i-ticket-plus" viewBox="0 0 24 24" fill="currentColor">
-      <path d="M3 7a2 2 0 0 1 2-2h13a2 2 0 0 1 2 2v2.5a2 2 0 0 0-1.5 1.9c0 .3.1.6.2.9A5.5 5.5 0 0 0 12 17.8V19H5a2 2 0 0 1-2-2v-3a2 2 0 0 0 0-4V7Z"/>
-      <circle cx="17.5" cy="17.5" r="4.5" fill="currentColor"/>
-      <path d="M17.5 15.2v4.6M15.2 17.5h4.6" stroke="#4A0080" stroke-width="1.8" stroke-linecap="round"/>
-    </symbol>
-    <symbol id="i-settings" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-      <circle cx="12" cy="12" r="8"/>
-      <circle cx="12" cy="12" r="2.2" fill="currentColor"/>
-      <path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>
-      <path d="M12 12V4.5M12 12l6.5 3.8M12 12l-6.5 3.8"/>
-    </symbol>
-    <symbol id="i-hex-alert" viewBox="0 0 24 24" fill="currentColor">
-      <path d="M7.5 3h9L21 12l-4.5 9h-9L3 12l4.5-9Z"/>
-      <path d="M12 7.5v5.5" stroke="var(--hex-ink, #E2FA00)" stroke-width="2.4" stroke-linecap="round"/>
-      <circle cx="12" cy="16.2" r="1.4" fill="var(--hex-ink, #E2FA00)"/>
-    </symbol>
-    <symbol id="i-tri-alert" viewBox="0 0 24 24" fill="currentColor">
-      <path d="M12 3 2.3 20a1 1 0 0 0 .9 1.5h17.6a1 1 0 0 0 .9-1.5L12 3Z"/>
-      <path d="M12 9v5" stroke="#9900FF" stroke-width="2.4" stroke-linecap="round"/>
-      <circle cx="12" cy="17.2" r="1.4" fill="#9900FF"/>
-    </symbol>
-    <symbol id="i-user" viewBox="0 0 24 24" fill="currentColor">
-      <circle cx="12" cy="8" r="4"/>
-      <path d="M4.5 20a7.5 7.5 0 0 1 15 0v1h-15v-1Z"/>
-    </symbol>
-    <symbol id="i-users" viewBox="0 0 24 24" fill="currentColor">
-      <circle cx="9" cy="8" r="3.4"/>
-      <path d="M2.5 19a6.5 6.5 0 0 1 13 0v1h-13v-1Z"/>
-      <circle cx="16.8" cy="9.2" r="2.6"/>
-      <path d="M16.5 13.8a5 5 0 0 1 5 5V20h-4.5v-1a7.4 7.4 0 0 0-1.9-5c.5-.1 1-.2 1.4-.2Z"/>
-    </symbol>
-    <symbol id="i-clock" viewBox="0 0 24 24" fill="currentColor">
-      <path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20Zm1 10.6 3.5 2-1 1.7L11 13.7V7h2v5.6Z"/>
-    </symbol>
-    <symbol id="i-doc" viewBox="0 0 24 24" fill="currentColor">
-      <path d="M4 5a1.5 1.5 0 0 1 1.5-1.5H7v17H5.5A1.5 1.5 0 0 1 4 19V5Zm5-1.5h6.5L20 8v11a1.5 1.5 0 0 1-1.5 1.5H9v-17Zm3 8.5v1.6h5V12h-5Zm0 3.5v1.6h3.5v-1.6H12Z"/>
-    </symbol>
-    <symbol id="i-rec" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-      <circle cx="12" cy="12" r="9"/>
-      <circle cx="12" cy="12" r="4" fill="currentColor" stroke="none"/>
-    </symbol>
-    <symbol id="i-pres" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-      <path d="M3 5h18"/>
-      <rect x="4.5" y="5" width="15" height="10.5" rx="1"/>
-      <path d="M12 15.5V19M8.5 19.5l3.5-4 3.5 4"/>
-    </symbol>
-    <symbol id="i-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
-      <path d="m4.5 12.5 5 5 10-11"/>
-    </symbol>
-    <symbol id="i-ban" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-      <circle cx="12" cy="12" r="8.5"/>
-      <path d="M6.2 6.2 17.8 17.8"/>
-    </symbol>
-    <symbol id="i-zzz" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-      <path d="M4 5h6l-6 6h6"/>
-      <path d="M13 4h5l-5 5h5"/>
-      <path d="M10 14h6l-6 6h6"/>
-    </symbol>
-    <symbol id="i-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round">
-      <path d="m6 9 6 6 6-6"/>
-    </symbol>
-    <symbol id="i-flame" viewBox="0 0 24 24" fill="currentColor">
-      <path d="M12.7 2.4c.3 3.1-1.3 4.9-2.8 6.5C8.5 10.4 7 12.1 7 14.5a5 5 0 0 0 10 0c0-2.6-1.6-4.7-3-6.2-.4-.4-.2-1.1.4-1.1 2.2.2 4.6 3.1 4.6 7.1a7 7 0 0 1-14 0c0-4.4 2.9-7.1 5-9.2.9-.9 1.8-1.8 2.7-2.7Z"/>
-    </symbol>
-    <symbol id="i-snow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
-      <path d="M12 2v20M2 12h20M4.9 4.9l14.2 14.2M19.1 4.9 4.9 19.1"/>
-    </symbol>
-    <symbol id="i-comment" viewBox="0 0 24 24" fill="currentColor">
-      <path d="M4 5a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H9.5L5 20.2V16H6a2 2 0 0 1-2-2V5Zm4.5 5a1.2 1.2 0 1 0 0-2.4 1.2 1.2 0 0 0 0 2.4Zm3.5 0a1.2 1.2 0 1 0 0-2.4 1.2 1.2 0 0 0 0 2.4Zm3.5 0a1.2 1.2 0 1 0 0-2.4 1.2 1.2 0 0 0 0 2.4Z"/>
-    </symbol>
-    <symbol id="i-pencil" viewBox="0 0 24 24" fill="currentColor">
-      <path d="m16.8 3.6 3.6 3.6L8.2 19.4 3.5 20.5l1.1-4.7L16.8 3.6Z"/>
-    </symbol>
-    <symbol id="i-send" viewBox="0 0 24 24" fill="currentColor">
-      <path d="M3 4.2 21 12 3 19.8l2.5-6.6L14 12l-8.5-1.2L3 4.2Z"/>
-    </symbol>
-    <symbol id="i-trash" viewBox="0 0 24 24" fill="currentColor">
-      <path d="M9 3h6l1 2h4v2H4V5h4l1-2Zm-2 6h10l-1 11a2 2 0 0 1-2 2h-4a2 2 0 0 1-2-2L7 9Z"/>
-    </symbol>
-    <symbol id="i-eye" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
-      <path d="M2 12s3.8-6.5 10-6.5S22 12 22 12s-3.8 6.5-10 6.5S2 12 2 12Z"/>
-      <circle cx="12" cy="12" r="3" fill="currentColor"/>
-    </symbol>
-    <symbol id="i-eye-off" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
-      <path d="M3 3l18 18M10.6 10.6a2.5 2.5 0 0 0 2.8 2.8M9.4 5.3A10.7 10.7 0 0 1 12 5c6.2 0 10 7 10 7a16.8 16.8 0 0 1-3.3 4.1M6.5 6.8A16.5 16.5 0 0 0 2 12s3.8 7 10 7a10.2 10.2 0 0 0 4.2-.9"/>
-    </symbol>
-    <symbol id="i-link-plus" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
-      <path d="M10 13a4.5 4.5 0 0 0 6.4 0l2.6-2.6a4.5 4.5 0 0 0-6.4-6.4L11 5.6"/>
-      <path d="M14 11a4.5 4.5 0 0 0-6.4 0L5 13.6a4.5 4.5 0 0 0 6.4 6.4l1.1-1.1"/>
-      <path d="M18 16v6M15 19h6"/>
-    </symbol>
-    <symbol id="i-chat" viewBox="0 0 24 24" fill="currentColor">
-      <path d="M4 5a2 2 0 0 1 2-2h11a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H8.5L4 19V5Z"/>
-    </symbol>
-    <symbol id="i-list" viewBox="0 0 24 24" fill="currentColor">
-      <path d="M4 5h16v3H4V5Zm0 5.5h16v3H4v-3ZM4 16h16v3H4v-3Z"/>
-    </symbol>
-    <symbol id="i-quiz" viewBox="0 0 24 24" fill="currentColor">
-      <path d="M5 4a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V4Zm7 3a3.2 3.2 0 0 0-3 2.1l1.9.7a1.2 1.2 0 1 1 2.2.7c-.3.5-1 .9-1.5 1.3-.6.5-1 1.2-1 2.2h2c0-.5.2-.8.7-1.2.8-.6 1.8-1.3 1.8-2.9A3.1 3.1 0 0 0 12 7Zm0 10.5a1.2 1.2 0 1 0 0-2.4 1.2 1.2 0 0 0 0 2.4Z"/>
-    </symbol>
-  </svg>
 
   <main class="app-shell">
     <!-- Top Logo -->
@@ -147,13 +32,13 @@
 
       <div class="header-actions">
         <button class="icon-btn" onclick="openLinksModal()" title="Открыть стороннюю вкладку" aria-label="Открыть стороннюю вкладку">
-          <svg class="icon icon-action"><use href="#i-tab-add"/></svg>
+          <i class="ph-bold ph-plus-square icon icon-action" aria-hidden="true"></i>
         </button>
         <button id="tickets-btn" class="icon-btn" onclick="openTicketsModal()" title="Обращения" aria-label="Обращения">
-          <svg class="icon icon-action"><use href="#i-ticket"/></svg>
+          <i class="ph-fill ph-ticket icon icon-action" aria-hidden="true"></i>
         </button>
         <button class="icon-btn" onclick="openSettingsModal()" title="Настройки" aria-label="Настройки">
-          <svg class="icon icon-action"><use href="#i-settings"/></svg>
+          <i class="ph-bold ph-gear-six icon icon-action" aria-hidden="true"></i>
         </button>
       </div>
     </div>
@@ -162,7 +47,7 @@
     <div class="date-row content-inset">
       <button class="pill-select" onclick="openDatePicker()" aria-label="Выбрать дату">
         <span id="date-label">сегодня</span>
-        <svg class="icon icon-inline"><use href="#i-chevron"/></svg>
+        <i class="ph-bold ph-caret-down icon icon-inline" aria-hidden="true"></i>
       </button>
       <input id="date-picker" type="date" class="date-picker-hidden" onchange="onDateChange(this.value)">
     </div>
