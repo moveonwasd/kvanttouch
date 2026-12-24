@@ -546,20 +546,21 @@ select:focus-visible,
   opacity: 1;
 }
 
-/* Conducted / Canceled: compact, muted, no top-right buttons */
+/* Conducted / Canceled: compact, darker, narrower, muted */
 .lesson-card.past {
-  background: var(--surface-muted);
-  padding: 13px 26px;
+  background: #320057;
+  margin: 0 36px;
+  padding: 11px 24px;
 }
 .lesson-card.past:hover {
-  background: #48027C;
+  background: #3E006B;
 }
 .lesson-card.past .lesson-card-left {
-  opacity: 0.72;
+  opacity: 0.52;
 }
 .lesson-card.past .card-status-text {
   color: var(--ink-white);
-  opacity: 1;
+  opacity: 0.92;
 }
 
 /* Escalated unclosed lesson (previous day — payment risk) */
