@@ -5,7 +5,7 @@
 (() => {
   'use strict';
 
-  const REQUIRED_SCRIPT_VERSION = '2.0.1';
+  const REQUIRED_SCRIPT_VERSION = '2.0.2';
   const LS_BACKUP_KEY = 'kvant_touch_store_v2_backup';
   const THIRTY_DAYS_MS = 30 * 24 * 60 * 60 * 1000;
 
@@ -71,7 +71,8 @@
         openLinksIn: 'tab',
         autoCloseTalk: true,
         warnHorizonDays: 1,
-        courseRules: DEFAULT_COURSE_RULES
+        courseRules: DEFAULT_COURSE_RULES,
+        studentAliases: ''
       },
       customLinks: [],
       tickets: [],
@@ -372,24 +373,105 @@
     return t || erp.lessonTitle;
   }
 
+  const NAME_VARIANTS = {
+    'данила': 'даниил', 'данил': 'даниил', 'даня': 'даниил',
+    'наталия': 'наталья', 'софья': 'софия', 'алена': 'елена',
+    'иоанн': 'иван', 'алекс': 'александр', 'саша': 'александр',
+    'дима': 'дмитрий', 'миша': 'михаил', 'маша': 'мария',
+    'кирил': 'кирилл', 'артем': 'артем', 'федор': 'федор'
+  };
+
+  function normToken(t) {
+    const clean = (t || '').toLowerCase().replace(/ё/g, 'е').replace(/[^\p{L}\p{N}]+/gu, '');
+    return NAME_VARIANTS[clean] || clean;
+  }
+
+  function levenshtein(a, b) {
+    if (a === b) return 0;
+    if (!a.length) return b.length;
+    if (!b.length) return a.length;
+    const m = Array.from({ length: a.length + 1 }, (_, i) => [i]);
+    for (let j = 0; j <= b.length; j++) m[0][j] = j;
+    for (let i = 1; i <= a.length; i++) {
+      for (let j = 1; j <= b.length; j++) {
+        m[i][j] = a[i - 1] === b[j - 1]
+          ? m[i - 1][j - 1]
+          : 1 + Math.min(m[i - 1][j], m[i][j - 1], m[i - 1][j - 1]);
+      }
+    }
+    return m[a.length][b.length];
+  }
+
+  function fuzzyTokenMatch(a, b) {
+    const na = normToken(a);
+    const nb = normToken(b);
+    if (!na || !nb) return false;
+    if (na === nb) return true;
+    const maxDist = Math.min(na.length, nb.length) >= 6 ? 2 : (Math.min(na.length, nb.length) >= 4 ? 1 : 0);
+    return maxDist > 0 && levenshtein(na, nb) <= maxDist;
+  }
+
+  function parseStudentAliases() {
+    return (store.settings.studentAliases || '')
+      .split('\n')
+      .map((l) => l.trim())
+      .filter((l) => l.includes('=>'))
+      .map((l) => {
+        const [a, b] = l.split('=>').map((s) => s.trim().toLowerCase().replace(/ё/g, 'е'));
+        return { a, b };
+      })
+      .filter((r) => r.a && r.b);
+  }
+
   function extractEntityTokens(str) {
     const clean = (str || '')
       .split(/\/\/|\\\\|\//)[0]
       .replace(/\(\d+\)\s*$/g, '')
       .replace(/^(gr\.?|sub\.?|гр\.?|группа)\s*/i, '')
       .toLowerCase()
+      .replace(/ё/g, 'е')
       .replace(/[^\p{L}\p{N}#]+/gu, ' ')
       .trim();
-    return { clean, tokens: clean ? clean.split(/\s+/) : [] };
+    return { clean, tokens: clean ? clean.split(/\s+/).map(normToken).filter(Boolean) : [] };
   }
 
   function isSameEntity(aStr, bStr) {
     const a = extractEntityTokens(aStr);
     const b = extractEntityTokens(bStr);
     if (!a.clean || !b.clean) return false;
-    if (a.clean === b.clean || a.clean.includes(b.clean) || b.clean.includes(a.clean)) return true;
+    if (a.clean === b.clean) return true;
+
+    // Manual alias override (e.g. maiden surname in CRM vs ERP)
+    for (const al of parseStudentAliases()) {
+      const hasA = a.clean.includes(al.a) || a.clean.includes(al.b);
+      const hasB = b.clean.includes(al.a) || b.clean.includes(al.b);
+      if (hasA && hasB && ((a.clean.includes(al.a) && b.clean.includes(al.b)) || (a.clean.includes(al.b) && b.clean.includes(al.a)))) {
+        return true;
+      }
+    }
+
+    // Group codes with #number must match exactly
+    const aNum = a.clean.match(/#\s*(\d+)/);
+    const bNum = b.clean.match(/#\s*(\d+)/);
+    if (aNum || bNum) {
+      return Boolean(aNum && bNum && aNum[1] === bNum[1]);
+    }
+
+    // Order-independent fuzzy ФИО / ИФО token match
     if (a.tokens.length >= 2 && b.tokens.length >= 2) {
-      return b.tokens.every((t) => a.tokens.includes(t)) || a.tokens.every((t) => b.tokens.includes(t));
+      let matched = 0;
+      const used = new Set();
+      const shorter = a.tokens.length <= b.tokens.length ? a.tokens : b.tokens;
+      const longer = a.tokens.length <= b.tokens.length ? b.tokens : a.tokens;
+      for (const tok of shorter) {
+        const idx = longer.findIndex((lt, j) => !used.has(j) && fuzzyTokenMatch(tok, lt));
+        if (idx >= 0) { used.add(idx); matched++; }
+      }
+      if (matched >= 2) return true;
+    }
+
+    if (a.clean.length >= 5 && b.clean.length >= 5 && (a.clean.includes(b.clean) || b.clean.includes(a.clean))) {
+      return true;
     }
     return false;
   }
@@ -505,38 +587,51 @@
 
       if (matchedErp && erpStudents.length > 0) {
         const matchedErpUsers = new Set();
-        students.forEach((st) => {
-          const found = erpStudents.find((es) => isSameEntity(st.name, es.name));
-          if (found) {
-            matchedErpUsers.add(found.name);
-            st.inErp = true;
-            st.connectedInErp = found.connected;
-            st.erpUserId = found.userId;
-            st.erpJournalId = found.journalId;
-            st.coinsTotal = found.coinsTotal;
-            st.coinsLesson = found.coinsLesson;
-          } else {
-            rosterMismatch = true;
-          }
-        });
-        erpStudents.forEach((es) => {
-          if (!matchedErpUsers.has(es.name)) {
-            rosterMismatch = true;
-            students.push({
-              cid: `erp-${es.userId || es.name}`,
-              name: es.name,
-              inCrm: false,
-              inErp: true,
-              connectedInErp: es.connected,
-              erpUserId: es.userId,
-              erpJournalId: es.journalId,
-              coinsTotal: es.coinsTotal,
-              coinsLesson: es.coinsLesson,
-              balance: null,
-              paused: false
-            });
-          }
-        });
+        // Individual lesson auto-pair: if both sides have exactly 1 student, they are the same person
+        if (students.length === 1 && erpStudents.length === 1) {
+          const st = students[0];
+          const found = erpStudents[0];
+          matchedErpUsers.add(found.name);
+          st.inErp = true;
+          st.connectedInErp = found.connected;
+          st.erpUserId = found.userId;
+          st.erpJournalId = found.journalId;
+          st.coinsTotal = found.coinsTotal;
+          st.coinsLesson = found.coinsLesson;
+        } else {
+          students.forEach((st) => {
+            const found = erpStudents.find((es) => !matchedErpUsers.has(es.name) && isSameEntity(st.name, es.name));
+            if (found) {
+              matchedErpUsers.add(found.name);
+              st.inErp = true;
+              st.connectedInErp = found.connected;
+              st.erpUserId = found.userId;
+              st.erpJournalId = found.journalId;
+              st.coinsTotal = found.coinsTotal;
+              st.coinsLesson = found.coinsLesson;
+            } else {
+              rosterMismatch = true;
+            }
+          });
+          erpStudents.forEach((es) => {
+            if (!matchedErpUsers.has(es.name)) {
+              rosterMismatch = true;
+              students.push({
+                cid: `erp-${es.userId || es.name}`,
+                name: es.name,
+                inCrm: false,
+                inErp: true,
+                connectedInErp: es.connected,
+                erpUserId: es.userId,
+                erpJournalId: es.journalId,
+                coinsTotal: es.coinsTotal,
+                coinsLesson: es.coinsLesson,
+                balance: null,
+                paused: false
+              });
+            }
+          });
+        }
       }
 
       const lessonWarnings = [];
@@ -556,29 +651,33 @@
         warningsList.push(w);
       };
 
-      if (!matchedErp) {
-        addWarn('no_erp', 'Нет в ERP');
-      } else {
-        if (Math.abs(crm.startMin - matchedErp.startMin) > 5) {
-          addWarn('time_mismatch', `Время ERP: ${matchedErp.startTime}`);
-        }
-        if (matchedErp.detail && !matchedErp.detail.hasMaterials) {
-          addWarn('no_materials', 'Нет материалов');
-        }
-        if (rosterMismatch) {
-          addWarn('roster_mismatch', 'Списки учеников расходятся');
-        }
-        if (crm.status === '3' && matchedErp.lifecycleState !== 'completed' && !matchedErp.endAt) {
-          addWarn('not_finished_erp', 'Не завершён в ERP');
-        }
-      }
-      if (ambiguous) {
-        addWarn('other', 'Несколько уроков в ERP');
-      }
+      const isCanceled = crm.status === '2';
 
-      const allFrozen = crm.customers.length > 0 && crm.customers.every((c) => c.paused);
-      if (allFrozen && crm.status === '1') {
-        addWarn('frozen_came', 'Возможно, никто не придёт');
+      if (!isCanceled) {
+        if (!matchedErp) {
+          addWarn('no_erp', 'Нет в ERP');
+        } else {
+          if (Math.abs(crm.startMin - matchedErp.startMin) > 5) {
+            addWarn('time_mismatch', `Время ERP: ${matchedErp.startTime}`);
+          }
+          if (matchedErp.detail && !matchedErp.detail.hasMaterials) {
+            addWarn('no_materials', 'Нет материалов');
+          }
+          if (rosterMismatch) {
+            addWarn('roster_mismatch', 'Списки учеников расходятся');
+          }
+          if (crm.status === '3' && matchedErp.lifecycleState !== 'completed' && !matchedErp.endAt) {
+            addWarn('not_finished_erp', 'Не завершён в ERP');
+          }
+        }
+        if (ambiguous) {
+          addWarn('other', 'Несколько уроков в ERP');
+        }
+
+        const allFrozen = crm.customers.length > 0 && crm.customers.every((c) => c.paused);
+        if (allFrozen && crm.status === '1') {
+          addWarn('frozen_came', 'Возможно, никто не придёт');
+        }
       }
 
       const isEnded = isViewingToday && nowMin > crm.endMin;
@@ -597,7 +696,7 @@
         entityName: crm.title,
         course: badge.course,
         num: badge.num,
-        title: matchedErp ? cleanErpTitle(matchedErp) : 'Неизвестно',
+        title: matchedErp ? cleanErpTitle(matchedErp) : (isCanceled ? (crm.note || 'Отменён') : 'Неизвестно'),
         startTime: crm.startTime,
         endTime: crm.endTime,
         startMin: crm.startMin,
@@ -750,7 +849,7 @@
     if (!bridgeConnected) {
       items.push(`<a class="system-notice" href="kvanttouch.user.js">${icon('hex-alert')}<span>У вас <strong>не установлен скрипт</strong>. <strong>Нажмите здесь</strong>, чтобы установить его и продолжить работу.</span></a>`);
     } else if (compareSemver(installedVersion || '0.0.0', REQUIRED_SCRIPT_VERSION) < 0) {
-      items.push(`<a class="system-notice" href="kvanttouch.user.js">${icon('hex-alert')}<span>У вас <strong>устарел скрипт</strong>. <strong>Нажмите здесь</strong>, чтобы установить актуальную версию и продолжить работу.</span></a>`);
+      items.push(`<a class="system-notice" href="kvanttouch.user.js">${icon('hex-alert')}<span>У вас <strong>устарел скрипт</strong> (${esc(installedVersion)} → ${REQUIRED_SCRIPT_VERSION}). <strong>Нажмите здесь</strong>, чтобы установить актуальную версию.</span></a>`);
     }
 
     if (lastPayload) {
@@ -1099,7 +1198,12 @@
       footerActions.push(`<button class="pill-btn ghost" onclick="returnLessonAction('${esc(l.id)}')">Вернуть в план</button>`);
     }
     if (!l.crm && l.erp && l.erp.detail?.selfServiceAllowed !== false) {
-      footerActions.push(`<button class="pill-btn white" onclick="closeErpOnlyLesson('${esc(l.id)}')">Закрыть в ERP</button>`);
+      const canCloseNow = l.erp.flag || l.date < getTodayISO() || nowMin >= l.startMin;
+      if (canCloseNow) {
+        footerActions.push(`<button class="pill-btn white" onclick="closeErpOnlyLesson('${esc(l.id)}')">Закрыть в ERP</button>`);
+      } else {
+        footerActions.push(`<button class="pill-btn ghost" disabled title="В ERP можно закрыть только после начала урока по времени">Закрыть в ERP (с ${esc(l.startTime)})</button>`);
+      }
     }
 
     return `
@@ -1464,6 +1568,10 @@
         <div>
           <label class="field-label">Сокращения курсов (ERP => логотип)</label>
           <textarea class="kv-textarea" style="min-height:110px;font-size:13.5px;" oninput="updateSetting('courseRules', this.value)">${esc(s.courseRules)}</textarea>
+        </div>
+        <div>
+          <label class="field-label">Соответствие имён учеников (CRM => ERP, для опечаток и разных фамилий)</label>
+          <textarea class="kv-textarea" style="min-height:74px;font-size:13.5px;" placeholder="Иванова Мария => Петрова Мария" oninput="updateSetting('studentAliases', this.value)">${esc(s.studentAliases || '')}</textarea>
         </div>
         <div style="display:flex;gap:10px;flex-wrap:wrap;padding-top:4px;">
           <button class="pill-btn ghost" onclick="exportSettings()">Экспорт JSON</button>
@@ -1879,7 +1987,7 @@
       store.settings[k] = v;
       persistStore(document.getElementById('settings-save-ind'));
       renderSystemNotices();
-      if (k === 'courseRules' && lastPayload) { buildLessonsAndWarnings(lastPayload); renderAll(); }
+      if ((k === 'courseRules' || k === 'studentAliases') && lastPayload) { buildLessonsAndWarnings(lastPayload); renderAll(); }
     },
     exportSettings: () => {
       const blob = new Blob([JSON.stringify(store, null, 2)], { type: 'application/json' });
@@ -1936,6 +2044,36 @@
     await document.fonts.ready;
     blockyReady = true;
     renderAll();
+
+    let lastRenderedMinute = new Date().getMinutes();
+    setInterval(() => {
+      const now = new Date();
+      if (now.getMinutes() === lastRenderedMinute) return;
+      lastRenderedMinute = now.getMinutes();
+      if (lastPayload && selectedDate === getTodayISO()) {
+        buildLessonsAndWarnings(lastPayload);
+        renderAll();
+      } else {
+        renderLessons();
+      }
+      // Also update live timer & progress bar in any open active lesson modal without losing input focus
+      modalStack.forEach((m) => {
+        if (!m.id.startsWith('lesson-')) return;
+        const lid = m.id.slice('lesson-'.length);
+        const l = lessons.find((x) => x.id === lid);
+        if (!l || l.viewMode !== 'active') return;
+        const nowMin = now.getHours() * 60 + now.getMinutes();
+        const timerEl = m.layer.querySelector('.expanded-footer-right > div:last-child');
+        if (timerEl && timerEl.textContent.includes('Осталось')) {
+          timerEl.textContent = `Осталось ${formatDuration(l.endMin - nowMin)}`;
+        }
+        const barEl = m.layer.querySelector('.step-progress-fill');
+        if (barEl) {
+          const pct = Math.min(100, Math.max(4, Math.round(((nowMin - l.startMin) / Math.max(1, l.endMin - l.startMin)) * 100)));
+          barEl.style.width = `${pct}%`;
+        }
+      });
+    }, 15000);
 
     let tries = 0;
     const t = setInterval(() => {
