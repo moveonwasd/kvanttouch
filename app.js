@@ -5,7 +5,7 @@
 (() => {
   'use strict';
 
-  const REQUIRED_SCRIPT_VERSION = '2.0.5';
+  const REQUIRED_SCRIPT_VERSION = '2.0.6';
   const LS_BACKUP_KEY = 'kvant_touch_store_v2_backup';
   const THIRTY_DAYS_MS = 30 * 24 * 60 * 60 * 1000;
 
@@ -75,6 +75,7 @@
         openMaterialsIn: 'tab',
         openLinksIn: 'tab',
         autoCloseTalk: true,
+        autoStartErp: false,
         warnHorizonDays: 1,
         studentAliases: ''
       },
@@ -681,26 +682,27 @@
       const isCanceled = crm.status === '2';
 
       if (!isCanceled) {
+        const isConducted = crm.status === '3';
         if (!matchedErp) {
-          addWarn('no_erp', 'Нет в ERP');
+          if (!isConducted) addWarn('no_erp', 'Нет в ERP');
         } else {
-          if (Math.abs(crm.startMin - matchedErp.startMin) > 5) {
+          if (!isConducted && Math.abs(crm.startMin - matchedErp.startMin) > 5) {
             addWarn('time_mismatch', `Время ERP: ${matchedErp.startTime}`);
           }
-          if (matchedErp.detail && matchedErp.detail.hasLessonData && !matchedErp.detail.hasMaterials) {
+          if (!isConducted && matchedErp.detail && matchedErp.detail.hasLessonData && !matchedErp.detail.hasMaterials) {
             addWarn('no_materials', 'Нет материалов');
           }
           if (matchedErp.detail && !matchedErp.detail.hasMaterials && erpStudents.length === 0) {
             console.warn('[kvanttouch] ERP detail parsed empty for', matchedErp.scheduleId, 'keys:', matchedErp.detail._keys || []);
           }
-          if (rosterMismatch) {
+          if (!isConducted && rosterMismatch) {
             addWarn('roster_mismatch', 'Списки учеников расходятся');
           }
-          if (crm.status === '3' && matchedErp.lifecycleState !== 'completed' && !matchedErp.endAt) {
+          if (isConducted && matchedErp.lifecycleState !== 'completed' && !matchedErp.endAt) {
             addWarn('not_finished_erp', 'Не завершён в ERP');
           }
         }
-        if (ambiguous) {
+        if (!isConducted && ambiguous) {
           addWarn('other', 'Несколько уроков в ERP');
         }
 
@@ -1110,6 +1112,70 @@
         try { top.prevFocus.focus(); } catch (e) {}
       }
     }
+  }
+
+  function openInfoModal(title, bodyText) {
+    pushModal(`info-${Date.now()}`, 'compact', `
+      <div class="modal-header">
+        ${icon('quiz', 'action')}
+        <h2 class="modal-title">${esc(title)}</h2>
+      </div>
+      <div style="font-size:15px;line-height:1.5;opacity:.92;margin-bottom:18px;">${esc(bodyText)}</div>
+      <div style="display:flex;justify-content:flex-end;">
+        <button class="pill-btn white" type="button" data-dialog-close>Понятно</button>
+      </div>
+    `, (layer) => {
+      layer.querySelector('[data-dialog-close]')?.addEventListener('click', popModal);
+    });
+  }
+
+  function openConfirmModal({ title, text, confirmLabel = 'Подтвердить', cancelLabel = 'Отмена', onConfirm, onCancel }) {
+    pushModal(`confirm-${Date.now()}`, 'compact', `
+      <div class="modal-header">
+        ${icon('tri-alert', 'action')}
+        <h2 class="modal-title">${esc(title)}</h2>
+      </div>
+      <div style="font-size:15px;line-height:1.5;opacity:.92;margin-bottom:20px;">${esc(text)}</div>
+      <div style="display:flex;justify-content:flex-end;gap:10px;flex-wrap:wrap;">
+        <button class="pill-btn ghost" type="button" data-dialog-cancel>${esc(cancelLabel)}</button>
+        <button class="pill-btn white" type="button" data-dialog-ok>${esc(confirmLabel)}</button>
+      </div>
+    `, (layer) => {
+      layer.querySelector('[data-dialog-cancel]')?.addEventListener('click', () => {
+        popModal();
+        if (onCancel) onCancel();
+      });
+      layer.querySelector('[data-dialog-ok]')?.addEventListener('click', () => {
+        popModal();
+        if (onConfirm) onConfirm();
+      });
+    });
+  }
+
+  function openPromptModal({ title, label, placeholder = '', defaultValue = '', confirmLabel = 'Сохранить', onConfirm }) {
+    pushModal(`prompt-${Date.now()}`, 'compact', `
+      <div class="modal-header">
+        ${icon('pencil', 'action')}
+        <h2 class="modal-title">${esc(title)}</h2>
+      </div>
+      <div style="margin-bottom:18px;">
+        ${label ? `<label class="field-label">${esc(label)}</label>` : ''}
+        <textarea class="kv-textarea" data-dialog-input placeholder="${esc(placeholder)}">${esc(defaultValue)}</textarea>
+      </div>
+      <div style="display:flex;justify-content:flex-end;gap:10px;flex-wrap:wrap;">
+        <button class="pill-btn ghost" type="button" data-dialog-cancel>Отмена</button>
+        <button class="pill-btn white" type="button" data-dialog-ok>${esc(confirmLabel)}</button>
+      </div>
+    `, (layer) => {
+      const inp = layer.querySelector('[data-dialog-input]');
+      if (inp) setTimeout(() => inp.focus(), 40);
+      layer.querySelector('[data-dialog-cancel]')?.addEventListener('click', popModal);
+      layer.querySelector('[data-dialog-ok]')?.addEventListener('click', () => {
+        const val = inp ? inp.value : '';
+        popModal();
+        if (onConfirm) onConfirm(val);
+      });
+    });
   }
 
   function refreshTopModal(id, fn) {
@@ -1593,7 +1659,7 @@
           <input class="kv-input pill" value="${esc(s.talkUrl)}" placeholder="https://kvantastica.ktalk.ru/..." oninput="updateSetting('talkUrl', this.value)">
         </div>
         <div>
-          <label class="field-label">Хук для отправки сообщений в Битрикс24 <button class="help-circle" style="width:20px;height:20px;font-size:12px;" onclick="alert('Битрикс24 → Разработчикам → Другое → Входящий вебхук с правами log / sonet_group')">?</button></label>
+          <label class="field-label">Хук для отправки сообщений в Битрикс24 <button class="help-circle" type="button" style="width:20px;height:20px;font-size:12px;" onclick="openB24HelpModal()">?</button></label>
           <input class="kv-input pill" value="${esc(s.b24Webhook)}" placeholder="https://b24-giokjj.bitrix24.ru/rest/..." oninput="updateSetting('b24Webhook', this.value)">
         </div>
         <div class="setting-inline">
@@ -1859,9 +1925,13 @@
       const st = l?.students.find((s) => s.cid === cid);
       if (!l || !st) return;
       if (checked && st.paused) {
-        if (confirm('У ученика стоит заморозка — в CRM его нельзя провести. Создать обращение админам?')) {
-          openNewTicketModal({ type: 'frozen_came', group: l.entityName, student: st.name });
-        }
+        openConfirmModal({
+          title: 'Ученик на заморозке',
+          text: 'У ученика стоит заморозка — в CRM его нельзя провести. Создать обращение админам?',
+          confirmLabel: 'Создать обращение',
+          cancelLabel: 'Не нужно',
+          onConfirm: () => openNewTicketModal({ type: 'frozen_came', group: l.entityName, student: st.name })
+        });
       }
       getStudentDraft(l, st).present = checked;
       persistStore();
@@ -1893,25 +1963,44 @@
       const l = lessons.find((x) => x.id === lessonId);
       if (!l) return;
       const absent = l.students.filter((st) => st.inCrm && !getStudentDraft(l, st).present).map((st) => st.name);
-      if (absent.length === 0 && !confirm('Все отмечены присутствующими (или никто не отмечен). Продолжить?')) return;
-      const text = `${l.entityName} (${l.startTime})\nОтсутствуют:\n${absent.length ? absent.map((n) => `— ${n}`).join('\n') : '— все на месте'}`;
-      if (!store.settings.b24Webhook) {
-        try { await navigator.clipboard.writeText(text); } catch (e) {}
-        showToast('Список скопирован в буфер (вебхук Б24 пока не указан)');
+      const doSend = async () => {
+        const text = `${l.entityName} (${l.startTime})\nОтсутствуют:\n${absent.length ? absent.map((n) => `— ${n}`).join('\n') : '— все на месте'}`;
+        if (!store.settings.b24Webhook) {
+          try { await navigator.clipboard.writeText(text); } catch (e) {}
+          showToast('Список скопирован в буфер (вебхук Б24 пока не указан)');
+          return;
+        }
+        showToast('Отправка в группу Б24 будет подключена после теста вебхука');
+      };
+      if (absent.length === 0) {
+        openConfirmModal({
+          title: 'Нет отсутствующих',
+          text: 'Все ученики отмечены присутствующими (или никто не отмечен). Всё равно отправить список?',
+          confirmLabel: 'Продолжить',
+          cancelLabel: 'Отмена',
+          onConfirm: doSend
+        });
         return;
       }
-      showToast('Отправка в группу Б24 будет подключена после теста вебхука');
+      doSend();
     },
-    cancelLessonAction: async (lessonId) => {
+    cancelLessonAction: (lessonId) => {
       const l = lessons.find((x) => x.id === lessonId);
       if (!l?.crm) return;
-      const note = prompt('Причина отмены (запишется в комментарий CRM):', getDraft(lessonId).note || '');
-      if (note === null) return;
-      const res = await callBridge('CRM_CANCEL', { lessonId: l.crm.crmId, note });
-      if (!res?.ok) { showToast(`Не удалось отменить в CRM: ${res?.error || 'ошибка'}`); return; }
-      showToast('Урок отменён в CRM');
-      popModal();
-      fetchToday();
+      openPromptModal({
+        title: 'Отмена урока',
+        label: 'Причина отмены (запишется в комментарий CRM)',
+        placeholder: 'Например: ученик заболел / перенос по просьбе родителя',
+        defaultValue: getDraft(lessonId).note || '',
+        confirmLabel: 'Отменить урок',
+        onConfirm: async (note) => {
+          const res = await callBridge('CRM_CANCEL', { lessonId: l.crm.crmId, note });
+          if (!res?.ok) { showToast(`Не удалось отменить в CRM: ${res?.error || 'ошибка'}`); return; }
+          showToast('Урок отменён в CRM');
+          popModal();
+          fetchToday();
+        }
+      });
     },
     returnLessonAction: async (lessonId) => {
       const l = lessons.find((x) => x.id === lessonId);
@@ -2029,16 +2118,34 @@
     deleteTicket: (id) => {
       const t = store.tickets.find((x) => x.id === id);
       if (!t) return;
-      if (t.status === 'open' && t.sourceWarningId && pendingWarnings.some((w) => w.id === t.sourceWarningId)) {
-        if (confirm('Проблема ещё не решена — игнорировать её предупреждение?')) {
-          if (!store.ignoredWarnings.includes(t.sourceWarningId)) store.ignoredWarnings.push(t.sourceWarningId);
+      const finishDelete = (ignoreWarn) => {
+        if (ignoreWarn && t.sourceWarningId && !store.ignoredWarnings.includes(t.sourceWarningId)) {
+          store.ignoredWarnings.push(t.sourceWarningId);
         }
+        store.tickets = store.tickets.filter((x) => x.id !== id);
+        persistStore();
+        renderHeaderState();
+        popModal();
+        refreshTopModal('tickets', (p) => { p.innerHTML = buildTicketsHtml(); });
+      };
+      if (t.status === 'open' && t.sourceWarningId && pendingWarnings.some((w) => w.id === t.sourceWarningId)) {
+        openConfirmModal({
+          title: 'Удаление обращения',
+          text: 'Проблема ещё не решена — игнорировать её предупреждение?',
+          confirmLabel: 'Удалить и игнорировать',
+          cancelLabel: 'Только удалить',
+          onConfirm: () => finishDelete(true),
+          onCancel: () => finishDelete(false)
+        });
+        return;
       }
-      store.tickets = store.tickets.filter((x) => x.id !== id);
-      persistStore();
-      renderHeaderState();
-      popModal();
-      refreshTopModal('tickets', (p) => { p.innerHTML = buildTicketsHtml(); });
+      finishDelete(false);
+    },
+    openB24HelpModal: () => {
+      openInfoModal(
+        'Где взять вебхук Битрикс24',
+        'Битрикс24 → Разработчикам → Другое → Входящий вебхук. Выдай права log и sonet_group, затем вставь ссылку в поле настроек.'
+      );
     },
     updateSetting: (k, v) => {
       store.settings[k] = v;
