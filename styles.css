@@ -105,17 +105,21 @@ select:focus-visible,
   outline-offset: 2px;
 }
 
-/* ---------- Icons (strict 2-size rule) ---------- */
+/* ---------- Icons (Phosphor font, strict 2-size rule) ---------- */
 .icon {
-  display: inline-block;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   flex-shrink: 0;
-  vertical-align: middle;
+  line-height: 1;
 }
 .icon-action {
+  font-size: var(--icon-action);
   width: var(--icon-action);
   height: var(--icon-action);
 }
 .icon-inline {
+  font-size: var(--icon-inline);
   width: var(--icon-inline);
   height: var(--icon-inline);
 }
