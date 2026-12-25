@@ -1107,7 +1107,7 @@
         if (hasErp && hasMaterials) {
           btns.push(`<button class="card-action-btn" title="Материалы урока" aria-label="Материалы урока" onclick="event.stopPropagation();openLessonMaterials('${esc(l.id)}')">${icon('doc', 'action')}</button>`);
         }
-        btns.push(`<button class="card-action-btn" title="Начать новую запись" aria-label="Начать новую запись" onclick="event.stopPropagation();startTalkRecording('${esc(l.id)}')">${icon('rec', 'action')}</button>`);
+        btns.push(`<button class="card-action-btn" title="Скопировать название записи и войти в конференцию" aria-label="Скопировать название записи и войти в конференцию" onclick="event.stopPropagation();startTalkRecording('${esc(l.id)}')">${icon('rec', 'action')}</button>`);
         if (hasErp && hasPres) {
           btns.push(`<button class="card-action-btn" title="Презентация" aria-label="Презентация" onclick="event.stopPropagation();openLessonPresentation('${esc(l.id)}')">${icon('pres', 'action')}</button>`);
         }
@@ -1407,7 +1407,7 @@
     if (hasErp && hasMaterials) {
       headBtns.push(`<button class="pill-btn white" onclick="openLessonMaterials('${esc(l.id)}')">${icon('doc')}<span>Материалы</span></button>`);
     }
-    headBtns.push(`<button class="pill-btn white" onclick="startTalkRecording('${esc(l.id)}')">${icon('rec')}<span>Начать новую запись</span></button>`);
+    headBtns.push(`<button class="pill-btn white" onclick="startTalkRecording('${esc(l.id)}')" title="Скопировать название записи и войти в конференцию">${icon('rec')}<span>Войти в конференцию</span></button>`);
     if (hasErp && hasPres) {
       headBtns.push(`<button class="pill-btn white" onclick="openLessonPresentation('${esc(l.id)}')">${icon('pres')}<span>Презентация</span></button>`);
     }
