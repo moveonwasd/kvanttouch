@@ -5,7 +5,7 @@
 (() => {
   'use strict';
 
-  const REQUIRED_SCRIPT_VERSION = '2.0.10';
+  const REQUIRED_SCRIPT_VERSION = '2.0.11';
   const LS_BACKUP_KEY = 'kvant_touch_store_v2_backup';
   const THIRTY_DAYS_MS = 30 * 24 * 60 * 60 * 1000;
 
@@ -2029,7 +2029,7 @@
       const l = lessons.find((x) => x.id === id);
       if (!store.settings.talkUrl) { openSettingsModal(); return; }
       const erpGroup = l?.erp?.groupTitle || l?.entityName || '';
-      const erpLesson = l?.erp?.lessonTitle || l?.title || '';
+      const erpLesson = l?.erp ? cleanErpTitle(l.erp) : (l?.title || '');
       const recordName = `${erpGroup} ${erpLesson}`.replace(/\s+/g, ' ').trim();
       callBridge('OPEN_TALK_REC', {
         url: store.settings.talkUrl,
