@@ -935,7 +935,7 @@ textarea:focus-visible {
   appearance: none;
   background: rgba(31, 0, 58, 0.36);
   color: var(--ink-white);
-  border: none;
+  border: 1.5px solid rgba(233, 214, 255, 0.45);
   border-radius: var(--radius-pill);
   padding: 7px 32px 7px 14px;
   font-size: 13.5px;
@@ -997,7 +997,7 @@ textarea:focus-visible {
   height: 24px;
   border-radius: 6px;
   background: rgba(31, 0, 58, 0.42);
-  border: none;
+  border: 1.5px solid rgba(233, 214, 255, 0.55);
   cursor: pointer;
   position: relative;
   flex-shrink: 0;
