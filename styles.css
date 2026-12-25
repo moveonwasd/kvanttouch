@@ -201,14 +201,14 @@ textarea:focus-visible {
 .brand-logo {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: 0;
   color: var(--surface-active);
   line-height: 1;
   user-select: none;
 }
 .brand-logo .p-out { font-size: 22px; font-weight: 300; }
 .brand-logo .p-in { font-size: 15px; font-weight: 400; }
-.brand-logo .word { font-size: 20px; letter-spacing: -0.01em; }
+.brand-logo .word { font-size: 22px; letter-spacing: -0.01em; margin: 0 3px; }
 .brand-logo .word strong { font-weight: 700; }
 
 .sub-header {
@@ -739,10 +739,12 @@ textarea:focus-visible {
 
 .modal-panel {
   width: 100%;
-  max-width: 560px;
+  max-width: 600px;
   max-height: calc(100vh - 48px);
   overflow-y: auto;
   background: var(--surface-modal);
+  border: 1px solid rgba(246, 233, 255, 0.08);
+  box-shadow: 0 28px 80px rgba(8, 0, 18, 0.68), inset 0 1px 0 rgba(246, 233, 255, 0.14);
   color: var(--ink-white);
   border-radius: var(--radius-modal);
   padding: 28px 30px;
@@ -995,6 +997,7 @@ textarea:focus-visible {
   height: 24px;
   border-radius: 6px;
   background: rgba(31, 0, 58, 0.42);
+  border: 1.5px solid rgba(233, 214, 255, 0.55);
   cursor: pointer;
   position: relative;
   flex-shrink: 0;
@@ -1244,7 +1247,7 @@ textarea:focus-visible {
 }
 .link-card-url {
   font-size: 13px;
-  color: var(--ink-muted);
+  color: var(--ink-soft);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -1447,8 +1450,12 @@ textarea:focus-visible {
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .skel-logo, .skel-bar, .skel-action {
+    animation: none !important;
+  }
   *, *::before, *::after {
     animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
   }
 }
