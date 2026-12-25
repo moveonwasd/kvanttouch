@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         ((квантtouch))
 // @namespace    https://moveonwasd.github.io/kvanttouch/
-// @version      2.2.0
+// @version      2.2.1
 // @description  Мост для синхронизации AlfaCRM, ERP Квантастика, Контур.Толк и Битрикс24 в едином интерфейсе ((квантtouch))
 // @author       Kvantastica
 // @updateURL    https://moveonwasd.github.io/kvanttouch/kvanttouch.user.js
@@ -30,7 +30,7 @@
     'use strict';
 
     const host = window.location.hostname;
-    const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info.script) ? GM_info.script.version : '2.2.0';
+    const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info.script) ? GM_info.script.version : '2.2.1';
     const STORE_KEY = 'kvant_touch_store_v2';
 
     const CRM_BASE = 'https://codeclassonline.s20.online';
@@ -1141,7 +1141,20 @@
                 if (uw.navigator?.clipboard && !uw.navigator.clipboard.__kvPatched) {
                     const orig = uw.navigator.clipboard.writeText.bind(uw.navigator.clipboard);
                     uw.navigator.clipboard.__kvPatched = true;
-                    uw.navigator.clipboard.writeText = (t) => { saveIfUrl(t); return orig(t); };
+                    uw.navigator.clipboard.writeText = (t) => {
+                        console.log('[kvanttouch] clipboard.writeText intercepted:', String(t || '').slice(0, 120));
+                        saveIfUrl(t);
+                        return orig(t).catch((err) => { console.warn('[kvanttouch] native clipboard rejected:', err); });
+                    };
+                }
+                if (typeof uw.Clipboard?.prototype?.writeText === 'function' && !uw.Clipboard.prototype.__kvPatched) {
+                    const origProto = uw.Clipboard.prototype.writeText;
+                    uw.Clipboard.prototype.__kvPatched = true;
+                    uw.Clipboard.prototype.writeText = function (t) {
+                        console.log('[kvanttouch] Clipboard.proto.writeText intercepted:', String(t || '').slice(0, 120));
+                        saveIfUrl(t);
+                        return origProto.call(this, t).catch((err) => { console.warn('[kvanttouch] native proto clipboard rejected:', err); });
+                    };
                 }
             } catch (e) {}
             try {
@@ -1221,22 +1234,25 @@
                 } else if (step === 3) {
                     const copyBtn = findElByText('button, a', /copy link|скопировать ссылку|копировать ссылку/i);
                     if (copyBtn) {
+                        console.log('[kvanttouch] ktalk grab clicking copyBtn:', copyBtn.tagName, (copyBtn.textContent || '').trim(), copyBtn.getAttribute('href') || '');
+                        if (copyBtn.tagName === 'A' && copyBtn.href) saveIfUrl(copyBtn.href);
                         copyBtn.click();
+                        step = 4;
                         setTimeout(async () => {
                             let url = capturedUrl;
                             if (!url) {
-                                const inp = document.querySelector('input[value*="ktalk.ru"]');
+                                const inp = document.querySelector('input[value*="ktalk.ru"], input[value^="https://"]');
                                 if (inp?.value) saveIfUrl(inp.value);
                                 url = capturedUrl;
                             }
                             if (!url) {
                                 try { saveIfUrl(await navigator.clipboard.readText()); url = capturedUrl; } catch (e) {}
                             }
+                            console.log('[kvanttouch] ktalk grab result url:', url, 'location:', window.location.href);
                             clearInterval(iv);
                             if (url && /^https?:\/\//i.test(url)) finishGrab({ ok: true, url });
-                            else finishGrab({ ok: false, error: 'Ссылка скопирована в буфер — вставьте через Ctrl+V' });
-                        }, 650);
-                        step = 4;
+                            else finishGrab({ ok: false, error: 'Не удалось перехватить ссылку из «Copy link» — проверьте консоль (F12)' });
+                        }, 800);
                     }
                 }
             }, 500);
