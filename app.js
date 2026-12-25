@@ -5,7 +5,7 @@
 (() => {
   'use strict';
 
-  const REQUIRED_SCRIPT_VERSION = '2.2.2';
+  const REQUIRED_SCRIPT_VERSION = '2.2.3';
   const B24_CHAT_SUPPORT = 'chat2915753'; // Поддержка: педагоги и админы
   const B24_CHAT_ZERO = 'chat2916055';    // Поддержка: новые клиенты + нулевые уроки
   const isZeroLessonText = (s) => /нулев/i.test(String(s || ''));
@@ -1209,6 +1209,7 @@
   function popModal() {
     const top = modalStack.pop();
     if (top) {
+      if (top.id.startsWith('kk-')) kkModalState = null;
       top.layer.remove();
       if (top.prevFocus && typeof top.prevFocus.focus === 'function') {
         try { top.prevFocus.focus(); } catch (e) {}
@@ -1349,14 +1350,13 @@
     const out = {};
     KK_ALL_KEYS.forEach((k) => { out[k] = 0; });
     if (state) {
+      // Pure delta only: untouched toggles ALWAYS send 0 (prevents double-awarding in ERP!)
       Object.entries(KK_TOGGLE_VALUES).forEach(([k, val]) => {
-        const initVal = Number(state.constCoins?.[k] || 0);
+        const initOn = Number(state.constCoins?.[k] || 0) !== 0;
         const curOn = Boolean(state.form?.[k]);
-        if (initVal !== 0) {
-          out[k] = curOn ? val : -val; // ERP rule: untouched keeps +val, turning OFF sends -val
-        } else {
-          out[k] = curOn ? val : 0;    // ERP rule: newly ON sends +val
-        }
+        if (curOn && !initOn) out[k] = val;
+        else if (!curOn && initOn) out[k] = -val;
+        else out[k] = 0;
       });
       out.selfTask = Number(state.form?.selfTask || 0);
       out.additionalTask = Number(state.form?.additionalTask || 0);
@@ -1733,7 +1733,7 @@
         ${kkShowMore ? `<div class="kk-list" style="margin-top:10px;">${KK_ITEMS_MORE.map(itemRow).join('')}</div>` : ''}
       </div>
       <div class="kk-footer">
-        <button class="pill-btn white" type="button" onclick="saveKkToErp('${esc(l.id)}','${esc(st.cid)}')">Сохранить в ERP</button>
+        <button class="pill-btn white" type="button" ${delta === 0 ? 'disabled' : ''} onclick="saveKkToErp('${esc(l.id)}','${esc(st.cid)}')">${delta === 0 ? 'Нет изменений' : 'Сохранить в ERP'}</button>
       </div>
     `;
   }
@@ -2250,6 +2250,8 @@
       const l = lessons.find((x) => x.id === lessonId);
       const st = l?.students.find((s) => s.cid === cid);
       if (!l || !st || !kkModalState || kkModalState.cid !== cid || pendingActions.has(`kk-${cid}`)) return;
+      const delta = calcKkModalDelta(kkModalState);
+      if (delta === 0) return;
       const payloadForm = buildErpCoinPayload(kkModalState);
       if (!st.erpUserId || !st.erpJournalId) {
         showToast('Нет привязки ученика к ERP');
@@ -2257,8 +2259,12 @@
       }
       pendingActions.add(`kk-${cid}`);
       try {
+        console.log('[kvanttouch] saveKkToErp before:', kkModalState.constCoins, 'sending:', payloadForm);
         const res = await callBridge('ERP_SAVE_COINS', { userId: st.erpUserId, journalId: st.erpJournalId, form: payloadForm });
         if (res?.ok) {
+          // Immediately re-read ERP coin/list to verify what ERP actually stored
+          const verify = await callBridge('ERP_LIST_COINS', { userId: st.erpUserId, journalId: st.erpJournalId });
+          console.log('[kvanttouch] saveKkToErp after:', verify?.data?.result);
           showToast('Кодкоины сохранены в ERP');
           kkModalState = null;
           popModal();
