@@ -1019,6 +1019,10 @@
 
   function renderLessons() {
     const container = document.getElementById('lessons-container');
+    if (!bridgeConnected || compareSemver(installedVersion || '0.0.0', REQUIRED_SCRIPT_VERSION) < 0) {
+      container.innerHTML = '';
+      return;
+    }
     if (isLoading) {
       container.innerHTML = `<div class="empty-state">Загрузка расписания…</div>`;
       return;
