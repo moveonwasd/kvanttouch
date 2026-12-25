@@ -1654,7 +1654,7 @@
     if (!l || !st) return;
     kkShowMore = false;
     kkModalState = { lessonId, cid, loading: true, error: null, constCoins: {}, form: {} };
-    pushModal(`kk-${cid}`, '', buildKkHtml(l, st));
+    pushModal(`kk-${cid}`, 'kk-panel', buildKkHtml(l, st));
     loadKkModalState(lessonId, cid);
   }
 
@@ -1686,8 +1686,12 @@
     }
 
     const f = s.form;
-    const constSum = KK_ALL_KEYS.reduce((acc, k) => acc + Number(s.constCoins[k] || 0), 0);
+    const totalNow = Number(st.coinsTotal) || 0;
     const delta = calcKkModalDelta(s);
+    const totalLine = delta === 0
+      ? `<strong>${totalNow} КК</strong>`
+      : `${totalNow} КК → <strong>${totalNow + delta} КК</strong> (${delta > 0 ? '+' : ''}${delta})`;
+
     const itemRow = (it) => {
       if (it.type === 'toggle') {
         const active = Boolean(f[it.key]);
@@ -1695,19 +1699,18 @@
       }
       const val = Number(f[it.key] || 0);
       const existing = it.mapsTo ? 0 : Number(s.constCoins[it.key] || 0);
-      const sub = existing ? ` <span style="opacity:.65;font-size:12px;">(уже ${existing > 0 ? '+' : ''}${existing})</span>` : '';
-      return `<div class="kk-item"><span>${esc(it.label)}${sub}</span><div class="kk-control"><button class="kk-round" type="button" onclick="stepKkCounter('${esc(l.id)}','${esc(st.cid)}','${it.key}',-1)" aria-label="Уменьшить">${icon('minus')}</button><span class="kk-value">${val}</span><button class="kk-round" type="button" onclick="stepKkCounter('${esc(l.id)}','${esc(st.cid)}','${it.key}',1)" aria-label="Увеличить">${icon('plus')}</button></div></div>`;
+      const sub = existing ? ` <span class="kk-sub">(+${existing})</span>` : '';
+      return `<div class="kk-item"><span>${esc(it.label)}${sub}</span><div class="kk-control"><button class="kk-round" type="button" onclick="stepKkCounter('${esc(l.id)}','${esc(st.cid)}','${it.key}',-1)" aria-label="Уменьшить">${icon('minus')}</button><span class="kk-value kk-num">${val}</span><button class="kk-round" type="button" onclick="stepKkCounter('${esc(l.id)}','${esc(st.cid)}','${it.key}',1)" aria-label="Увеличить">${icon('plus')}</button></div></div>`;
     };
 
     return `
-      <div class="modal-header">
+      <div class="modal-header" style="margin-bottom:6px;">
         <h2 class="modal-title">${esc(st.name)}</h2>
-        <span style="margin-left:auto;font-size:13.5px;color:var(--ink-soft);">Всего: ${Number(st.coinsTotal) || 0} КК</span>
+        <span class="kk-total-pill">${totalLine}</span>
       </div>
-      <div style="font-size:14.5px;margin-bottom:8px;">Сейчас в ERP: <strong>${constSum || baseLessonCoins} КК</strong> · Изменение: <strong>${delta >= 0 ? '+' : ''}${delta} КК</strong> · Итого: <strong>${constSum + delta} КК</strong></div>
-      <div class="kk-grid">
-        <div class="kk-item full">
-          <span>Домашнее задание <span style="opacity:.65;font-size:12.5px;">(независимо, до 6 КК)</span></span>
+      <div class="kk-list">
+        <div class="kk-item">
+          <span>Домашнее задание</span>
           <div class="kk-hw-group">
             ${[1, 2, 3].map((v) => {
               const k = `homeWork${v}`;
@@ -1717,12 +1720,14 @@
           </div>
         </div>
         ${KK_ITEMS_MAIN.map(itemRow).join('')}
-        ${kkShowMore ? KK_ITEMS_MORE.map(itemRow).join('') : ''}
       </div>
-      <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-top:12px;">
+      <div class="kk-more-wrap">
         <button class="pill-btn ghost" type="button" onclick="toggleKkMore('${esc(l.id)}','${esc(st.cid)}')">
-          ${kkShowMore ? 'Скрыть дополнительные' : 'Отобразить весь список'}
+          ${icon('chevron')}<span>${kkShowMore ? 'Скрыть дополнительные' : 'Отобразить весь список'}</span>
         </button>
+        ${kkShowMore ? `<div class="kk-list" style="margin-top:10px;">${KK_ITEMS_MORE.map(itemRow).join('')}</div>` : ''}
+      </div>
+      <div class="kk-footer">
         <button class="pill-btn white" type="button" onclick="saveKkToErp('${esc(l.id)}','${esc(st.cid)}')">Сохранить в ERP</button>
       </div>
     `;
