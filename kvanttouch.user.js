@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         ((квантtouch))
 // @namespace    https://moveonwasd.github.io/kvanttouch/
-// @version      2.0.11
+// @version      2.0.12
 // @description  Мост для синхронизации AlfaCRM, ERP Квантастика, Контур.Толк и Битрикс24 в едином интерфейсе ((квантtouch))
 // @author       Kvantastica
 // @updateURL    https://moveonwasd.github.io/kvanttouch/kvanttouch.user.js
@@ -29,7 +29,7 @@
     'use strict';
 
     const host = window.location.hostname;
-    const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info.script) ? GM_info.script.version : '2.0.11';
+    const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info.script) ? GM_info.script.version : '2.0.12';
     const STORE_KEY = 'kvant_touch_store_v2';
 
     const CRM_BASE = 'https://codeclassonline.s20.online';
@@ -1039,11 +1039,12 @@
             return re.test(txt);
         });
 
-        let step = 0; // 0=join browser/meeting, 1=open rec menu, 2=fill name & confirm, 3=handoff to app
+        let step = 0; // 0=join browser/meeting, 1=open rec dialog & fill name, 2=confirm start recording
+        let joinedRoom = false;
         let tries = 0;
         const timer = setInterval(() => {
             tries++;
-            if (tries > 50) {
+            if (tries > 60) {
                 clearInterval(timer);
                 statusSpan.textContent = recordName
                     ? `Скопировано: «${recordName}» — запустите запись вручную.`
@@ -1053,25 +1054,48 @@
 
             if (step === 0) {
                 const browserBtn = findBtnByText(/продолжить в браузере|войти в браузере|открыть в браузере|continue in browser|open in browser/i);
-                if (browserBtn) { browserBtn.click(); return; }
-                const joinBtn = findBtnByText(/^присоединиться$|^войти$|^join$|^join meeting$|^join the meeting$|^enter meeting$/i);
-                if (joinBtn) { joinBtn.click(); return; }
-                const recBtn = findBtnByText(/запись|начать запись|^record$|start recording/i);
-                if (recBtn) { step = 1; recBtn.click(); return; }
+                if (browserBtn) {
+                    console.log('[kvanttouch] ktalk click browserBtn:', browserBtn.textContent.trim());
+                    browserBtn.click();
+                    return;
+                }
+                if (!joinedRoom) {
+                    const joinBtn = findBtnByText(/^присоединиться$|^войти$|^join$|^join meeting$|^join the meeting$|^enter meeting$/i);
+                    if (joinBtn) {
+                        console.log('[kvanttouch] ktalk click joinBtn:', joinBtn.textContent.trim());
+                        joinedRoom = true;
+                        joinBtn.click();
+                        return;
+                    }
+                }
+                const recBtn = findBtnByText(/начать запись|запись|^record$|start recording|more actions|ещё|еще/i);
+                if (recBtn) {
+                    console.log('[kvanttouch] ktalk click recBtn:', (recBtn.textContent || recBtn.getAttribute('aria-label') || recBtn.getAttribute('title') || '').trim());
+                    recBtn.click();
+                    step = 1;
+                    return;
+                }
             } else if (step === 1) {
-                const input = document.querySelector('input[type="text"], input[placeholder*="назван" i], input[placeholder*="запис" i], input[placeholder*="name" i], input[placeholder*="title" i], input[placeholder*="record" i]');
+                const input = document.querySelector('input[placeholder*="назван" i], input[placeholder*="запис" i], input[placeholder*="name" i], input[placeholder*="title" i], input[placeholder*="record" i]');
                 if (input && input.offsetParent !== null) {
+                    console.log('[kvanttouch] ktalk fill record name');
                     if (recordName) setNativeValue(input, recordName);
                     step = 2;
                     return;
                 }
-                const startSubBtn = findBtnByText(/начать запись|запустить запись|старт|start recording|^record$/i);
-                if (startSubBtn) { startSubBtn.click(); step = 2; }
+                const recMenuBtn = findBtnByText(/начать запись|запустить запись|start recording|^record$/i);
+                if (recMenuBtn) {
+                    console.log('[kvanttouch] ktalk click recMenuBtn:', recMenuBtn.textContent.trim());
+                    recMenuBtn.click();
+                    return;
+                }
             } else if (step === 2) {
                 const confirmBtn = findBtnByText(/^начать$|^начать запись$|^старт$|^записать$|^start$|^start recording$|^record$/i);
-                if (confirmBtn) confirmBtn.click();
+                if (!confirmBtn) return; // NEVER jump to desktop app until recording actually started!
+                console.log('[kvanttouch] ktalk confirm start recording:', confirmBtn.textContent.trim());
+                confirmBtn.click();
                 statusSpan.textContent = 'Запись запущена — открываем Контур.Толк на ПК…';
-                step = 3;
+                clearInterval(timer);
                 setTimeout(() => {
                     const appBtn = findBtnByText(/открыть в приложении|в приложении|open in app|desktop app/i);
                     if (appBtn) {
@@ -1089,8 +1113,7 @@
                     if (autoClose) {
                         setTimeout(() => { try { window.close(); } catch (e) {} }, 1800);
                     }
-                }, 1500);
-                clearInterval(timer);
+                }, 2500);
             }
         }, 500);
     }
