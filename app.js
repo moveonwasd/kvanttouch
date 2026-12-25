@@ -581,6 +581,7 @@
           endMin: timeToMin(endTime),
           note: c.note || '',
           topic: c.topic || '',
+          videoUrl: c.videoUrl || '',
           customers
         };
       });
