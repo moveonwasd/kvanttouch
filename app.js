@@ -5,7 +5,10 @@
 (() => {
   'use strict';
 
-  const REQUIRED_SCRIPT_VERSION = '2.1.2';
+  const REQUIRED_SCRIPT_VERSION = '2.2.0';
+  const B24_CHAT_SUPPORT = 'chat2915753'; // Поддержка: педагоги и админы
+  const B24_CHAT_ZERO = 'chat2916055';    // Поддержка: новые клиенты + нулевые уроки
+  const isZeroLessonText = (s) => /нулев/i.test(String(s || ''));
   const LS_BACKUP_KEY = 'kvant_touch_store_v2_backup';
   const THIRTY_DAYS_MS = 30 * 24 * 60 * 60 * 1000;
 
@@ -1941,12 +1944,12 @@
         ${icon('ticket-plus', 'action')}
         <h2 class="modal-title">Новое обращение</h2>
       </div>
-      <div style="display:flex;flex-direction:column;align-items:flex-start;gap:10px;margin-bottom:18px;">
+      <div class="new-ticket-fields">
         <select class="reason-select" onchange="changeTicketDraftType(this.value)">
           ${Object.entries(ISSUE_TYPES).map(([k, v]) => `<option value="${k}" ${d.type === k ? 'selected' : ''}>${esc(v.label)}</option>`).join('')}
         </select>
-        ${meta.needsGroup ? `<input class="kv-input pill" style="max-width:340px;" value="${esc(d.group)}" placeholder="Группа" oninput="activeTicketDraft.group=this.value">` : ''}
-        ${meta.needsStudent ? `<input class="kv-input pill" style="max-width:340px;" value="${esc(d.student)}" placeholder="Ученик" oninput="activeTicketDraft.student=this.value">` : ''}
+        ${meta.needsGroup ? `<input class="kv-input pill" value="${esc(d.group)}" placeholder="Группа" oninput="activeTicketDraft.group=this.value">` : ''}
+        ${meta.needsStudent ? `<input class="kv-input pill" value="${esc(d.student)}" placeholder="Ученик" oninput="activeTicketDraft.student=this.value">` : ''}
         ${meta.fixedChat ? `<select class="reason-select" disabled><option>${esc(meta.fixedChat)}</option></select>` : ''}
       </div>
       <div style="position:relative;margin-bottom:20px;">
@@ -2429,26 +2432,40 @@
       const l = lessons.find((x) => x.id === lessonId);
       if (!l) return;
       const absent = l.students.filter((st) => st.inCrm && !getStudentDraft(l, st).present).map((st) => st.name);
+      const isZero = isZeroLessonText(l.title) || isZeroLessonText(l.erp?.lessonTitle) || isZeroLessonText(l.entityName);
+      const dialogId = isZero ? B24_CHAT_ZERO : B24_CHAT_SUPPORT;
+      const chatName = isZero ? 'Поддержка: новые клиенты + нулевые уроки' : 'Поддержка: педагоги и админы';
+      const text = `${l.entityName} (${l.startTime})\nОтсутствуют:\n${absent.length ? absent.map((n) => `— ${n}`).join('\n') : '— все на месте'}`;
+
       const doSend = async () => {
-        const text = `${l.entityName} (${l.startTime})\nОтсутствуют:\n${absent.length ? absent.map((n) => `— ${n}`).join('\n') : '— все на месте'}`;
         if (!store.settings.b24Webhook) {
           try { await navigator.clipboard.writeText(text); } catch (e) {}
-          showToast('Список скопирован в буфер (вебхук Б24 пока не указан)');
+          showToast('Список скопирован в буфер (вебхук Б24 не указан)');
           return;
         }
-        showToast('Отправка в группу Б24 будет подключена после теста вебхука');
-      };
-      if (absent.length === 0) {
-        openConfirmModal({
-          title: 'Нет отсутствующих',
-          text: 'Все ученики отмечены присутствующими (или никто не отмечен). Всё равно отправить список?',
-          confirmLabel: 'Продолжить',
-          cancelLabel: 'Отмена',
-          onConfirm: doSend
+        const res = await callBridge('B24_CALL', {
+          webhook: store.settings.b24Webhook,
+          method: 'im.message.add',
+          params: { DIALOG_ID: dialogId, MESSAGE: text }
         });
-        return;
-      }
-      doSend();
+        if (!res?.ok) {
+          try { await navigator.clipboard.writeText(text); } catch (e) {}
+          showToast(`Не удалось отправить в Б24 (${res?.error || 'ошибка'}) — скопировано в буфер`);
+          return;
+        }
+        store.absentSent[l.id] = Date.now();
+        persistStore();
+        rerenderExpandedLesson(lessonId);
+        showToast(`Отправлено в «${chatName}»`);
+      };
+
+      openConfirmModal({
+        title: absent.length === 0 ? 'Нет отсутствующих — отправить?' : 'Отправить список отсутствующих?',
+        text: `Чат: «${chatName}»\n\n${text}`,
+        confirmLabel: store.settings.b24Webhook ? 'Отправить в Б24' : 'Скопировать',
+        cancelLabel: 'Отмена',
+        onConfirm: doSend
+      });
     },
     cancelLessonAction: (lessonId) => {
       const l = lessons.find((x) => x.id === lessonId);
@@ -2653,11 +2670,31 @@
       const ta = document.getElementById('ticket-draft-text');
       if (ta) { ta.readOnly = !activeTicketDraft.editing; if (activeTicketDraft.editing) ta.focus(); }
     },
-    submitNewTicket: () => {
+    submitNewTicket: async () => {
       const d = activeTicketDraft;
       const meta = ISSUE_TYPES[d.type] || ISSUE_TYPES.other;
       const title = `${meta.label}${d.student ? ` у ${d.student}` : ''}${d.group ? ` для ${d.group}` : ''}`;
+      const isZero = isZeroLessonText(d.group) || isZeroLessonText(d.text);
+      const dialogId = isZero ? B24_CHAT_ZERO : B24_CHAT_SUPPORT;
       const nowStr = new Date().toLocaleString('ru-RU', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+      let b24MessageId = null;
+
+      if (store.settings.b24Webhook) {
+        const res = await callBridge('B24_CALL', {
+          webhook: store.settings.b24Webhook,
+          method: 'im.message.add',
+          params: { DIALOG_ID: dialogId, MESSAGE: d.text }
+        });
+        if (!res?.ok) {
+          showToast(`Не удалось отправить в Б24 (${res?.error || 'ошибка'}) — сохранено локально`);
+        } else {
+          b24MessageId = res.data?.result || null;
+          showToast('Обращение отправлено в Битрикс24');
+        }
+      } else {
+        showToast('Сохранено локально (вебхук Б24 не указан)');
+      }
+
       store.tickets.unshift({
         id: `t-${Date.now()}`,
         type: d.type,
@@ -2665,6 +2702,8 @@
         status: 'open',
         date: selectedDate,
         title,
+        b24DialogId: store.settings.b24Webhook && b24MessageId ? dialogId : null,
+        b24MessageId,
         sourceWarningId: d.sourceWarningId,
         unread: 0,
         messages: [{ self: true, author: 'Вы', text: d.text, time: nowStr }]
@@ -2673,11 +2712,22 @@
       renderHeaderState();
       popModal();
     },
-    sendTicketReply: (id) => {
+    sendTicketReply: async (id) => {
       const t = store.tickets.find((x) => x.id === id);
       const inp = document.getElementById('chat-reply-input');
       const text = (inp?.value || '').trim();
       if (!t || !text) return;
+      if (store.settings.b24Webhook && t.b24DialogId) {
+        const res = await callBridge('B24_CALL', {
+          webhook: store.settings.b24Webhook,
+          method: 'im.message.add',
+          params: { DIALOG_ID: t.b24DialogId, MESSAGE: text }
+        });
+        if (!res?.ok) {
+          showToast(`Не удалось отправить в Б24: ${res?.error || 'ошибка'}`);
+          return;
+        }
+      }
       const nowStr = new Date().toLocaleString('ru-RU', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
       t.messages.push({ self: true, author: 'Вы', text, time: nowStr });
       persistStore();
@@ -2712,7 +2762,7 @@
     openB24HelpModal: () => {
       openInfoModal(
         'Где взять вебхук Битрикс24',
-        'Битрикс24 → Разработчикам → Другое → Входящий вебхук. Выдай права log и sonet_group, затем вставь ссылку в поле настроек.'
+        'Битрикс24 → Разработчикам → Другое → Входящий вебхук. Выдай права log, sonet_group и im (для чатов поддержки), затем вставь ссылку в поле настроек.'
       );
     },
     updateSetting: (k, v) => {
