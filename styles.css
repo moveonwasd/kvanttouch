@@ -610,8 +610,25 @@ textarea:focus-visible {
 .lesson-card.past:hover {
   background: #3E006B;
 }
-.lesson-card.past .lesson-card-left {
-  opacity: 0.52;
+.lesson-card.active .warn-badge.urgent,
+.lesson-card.escalated .warn-badge.urgent {
+  background: var(--ink-dark);
+  color: var(--accent-yellow);
+}
+.lesson-card.active .warn-badge.urgent .icon,
+.lesson-card.escalated .warn-badge.urgent .icon {
+  color: var(--accent-yellow);
+}
+
+.lesson-card.past .lesson-logo-svg {
+  opacity: 0.58;
+}
+.lesson-card.past .lesson-entity,
+.lesson-card.past .lesson-time {
+  color: var(--ink-muted);
+}
+.lesson-card.past .lesson-title {
+  color: var(--ink-soft);
 }
 .lesson-card.past .card-status-text {
   color: var(--ink-white);
@@ -1307,9 +1324,23 @@ textarea:focus-visible {
   .lesson-card.active {
     padding: 20px 26px 14px;
   }
+  .lesson-card.past {
+    margin: 0 12px;
+  }
+  .break-planned,
+  .break-active {
+    margin-left: 12px;
+    margin-right: 12px;
+  }
   .student-row {
-    grid-template-columns: 1fr auto;
+    grid-template-columns: 1fr auto auto;
     gap: 10px;
+  }
+  .student-identity {
+    grid-column: 1 / -1;
+  }
+  .students-head {
+    display: none;
   }
   .expanded-top {
     flex-direction: column;
