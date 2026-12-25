@@ -2025,17 +2025,17 @@
       const l = lessons.find((x) => x.id === id);
       if (l?.erp?.detail?.presentationUrl) openExternal(l.erp.detail.presentationUrl, store.settings.openPresIn);
     },
-    startTalkRecording: (id) => {
+    startTalkRecording: async (id) => {
       const l = lessons.find((x) => x.id === id);
       if (!store.settings.talkUrl) { openSettingsModal(); return; }
       const erpGroup = l?.erp?.groupTitle || l?.entityName || '';
       const erpLesson = l?.erp ? cleanErpTitle(l.erp) : (l?.title || '');
       const recordName = `${erpGroup} ${erpLesson}`.replace(/\s+/g, ' ').trim();
-      callBridge('OPEN_TALK_REC', {
-        url: store.settings.talkUrl,
-        recordName,
-        autoClose: Boolean(store.settings.autoCloseTalk)
-      });
+      if (recordName) {
+        try { await navigator.clipboard.writeText(recordName); } catch (e) {}
+        showToast('Название записи скопировано — вставьте в Контур.Толк (Ctrl+V)');
+      }
+      openExternal(store.settings.talkUrl, 'tab');
     },
     quickAdjustKk: (lessonId, cid, delta) => {
       const l = lessons.find((x) => x.id === lessonId);
