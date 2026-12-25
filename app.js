@@ -975,12 +975,16 @@
       if (lastPayload.crm?.authRequired) {
         items.push(`<a class="system-notice" href="https://codeclassonline.s20.online/teacher/1/calendar/index" target="_blank" rel="noopener">${icon('hex-alert')}<span>Не выполнен вход в <strong>AlfaCRM</strong>. <strong>Нажмите здесь</strong>, чтобы войти.</span></a>`);
       } else if (lastPayload.crm && !lastPayload.crm.ok) {
-        items.push(`<div class="system-notice">${icon('hex-alert')}<span><strong>AlfaCRM</strong> временно недоступна (${esc(lastPayload.crm.error || 'ошибка сети')}). Предупреждения расхождений временно скрыты.</span></div>`);
+        items.push(`<button class="system-notice" onclick="fetchToday()">${icon('hex-alert')}<span><strong>AlfaCRM</strong> недоступна (${esc(lastPayload.crm.error || 'ошибка сети')}). Расхождения скрыты. <strong>Нажмите, чтобы повторить.</strong></span></button>`);
       }
       if (lastPayload.erpStudy?.authRequired || lastPayload.erpArchive?.authRequired) {
         items.push(`<a class="system-notice" href="https://erp.kvantastica.ru/admin/teacher-study" target="_blank" rel="noopener">${icon('hex-alert')}<span>Не выполнен вход в <strong>ERP</strong>. <strong>Нажмите здесь</strong>, чтобы войти.</span></a>`);
       } else if (lastPayload.erpStudy && !lastPayload.erpStudy.ok && lastPayload.erpArchive && !lastPayload.erpArchive.ok) {
-        items.push(`<div class="system-notice">${icon('hex-alert')}<span><strong>ERP</strong> временно недоступна (${esc(lastPayload.erpStudy.error || 'ошибка сети')}). Предупреждения расхождений временно скрыты.</span></div>`);
+        items.push(`<button class="system-notice" onclick="fetchToday()">${icon('hex-alert')}<span><strong>ERP</strong> недоступна (${esc(lastPayload.erpStudy.error || 'ошибка сети')}). Расхождения скрыты. <strong>Нажмите, чтобы повторить.</strong></span></button>`);
+      } else if ((lastPayload.erpStudy && !lastPayload.erpStudy.ok) || (lastPayload.erpArchive && !lastPayload.erpArchive.ok)) {
+        const err = (!lastPayload.erpStudy?.ok ? lastPayload.erpStudy?.error : lastPayload.erpArchive?.error) || 'ошибка сети';
+        const part = !lastPayload.erpStudy?.ok ? 'расписание ERP' : 'архив ERP';
+        items.push(`<button class="system-notice" onclick="fetchToday()">${icon('hex-alert')}<span>Частично недоступна <strong>ERP</strong> (${part}: ${esc(err)}). <strong>Нажмите, чтобы повторить.</strong></span></button>`);
       }
       if (!store.settings.talkUrl) {
         items.push(`<button class="system-notice" onclick="openSettingsModal()">${icon('hex-alert')}<span>Не указана ссылка на <strong>Контур.Толк</strong>. <strong>Нажмите здесь</strong>, чтобы добавить в настройках.</span></button>`);
@@ -1960,6 +1964,7 @@
     },
     onDateChange: (v) => { if (v) { selectedDate = v; fetchToday(); } },
     openHelpModal, openTicketsModal, openAttentionModal, openNewTicketModal,
+    fetchToday,
     openNewTicketFromWarning, openTicketChat, openSettingsModal, openLinksModal,
     openEditLinkModal, openLessonModal, openKkModal, openStudentNoteModal, openExternal,
     openLessonMaterials: (id) => {
