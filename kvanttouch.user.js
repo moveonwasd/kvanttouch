@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         ((квантtouch))
 // @namespace    https://moveonwasd.github.io/kvanttouch/
-// @version      2.0.7
+// @version      2.0.8
 // @description  Мост для синхронизации AlfaCRM, ERP Квантастика, Контур.Толк и Битрикс24 в едином интерфейсе ((квантtouch))
 // @author       Kvantastica
 // @updateURL    https://moveonwasd.github.io/kvanttouch/kvanttouch.user.js
@@ -29,7 +29,7 @@
     'use strict';
 
     const host = window.location.hostname;
-    const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info.script) ? GM_info.script.version : '2.0.7';
+    const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info.script) ? GM_info.script.version : '2.0.8';
     const STORE_KEY = 'kvant_touch_store_v2';
 
     const CRM_BASE = 'https://codeclassonline.s20.online';
@@ -183,7 +183,9 @@
                     }
                     const raw = html.slice(quotePos + 1, end);
                     try {
-                        const unesc = q === '"' ? JSON.parse(`"${raw}"`) : raw.replace(/\\'/g, "'").replace(/\\\\/g, '\\');
+                        const unesc = q === '"'
+                            ? JSON.parse(`"${raw}"`)
+                            : raw.replace(/\\(['"\\nrtbfv])/g, (m, c) => ({ "'": "'", '"': '"', '\\': '\\', n: '\n', r: '\r', t: '\t', b: '\b', f: '\f', v: '\v' }[c] || c));
                         obj = JSON.parse(unesc);
                     } catch (e) { obj = null; }
                 }
@@ -690,7 +692,7 @@
 
     async function fetchLessonLiveState(payload) {
         const { crmId, status, scheduleId } = payload || {};
-        const result = { ok: true, crm: null, erpDetail: null };
+        const result = { ok: true, crm: null, erpDetail: null, erpAuthRequired: false, erpUnreachable: false };
         const tasks = [];
         if (crmId) {
             tasks.push((async () => {
@@ -703,14 +705,21 @@
         }
         if (scheduleId) {
             tasks.push((async () => {
-                const r = await gmRequest({
+                let r = await gmRequest({
                     url: `${ERP_BASE}/admin/teacher-study/${scheduleId}`,
                     expectJson: false,
                     headers: erpHeaders
                 });
-                if (r.ok) {
-                    const parsed = parseAppDataFromHtml(r.text);
+                if (!r.ok && r.authRequired) {
+                    const bridge = await callErpTabBridge('FETCH_DETAIL', { scheduleId });
+                    if (bridge) r = bridge;
+                }
+                if (r.ok && (r.text || r.html)) {
+                    const parsed = parseAppDataFromHtml(r.text || r.html);
                     if (parsed) result.erpDetail = parsed;
+                } else {
+                    result.erpAuthRequired = Boolean(r.authRequired);
+                    result.erpUnreachable = Boolean(r.unreachable);
                 }
             })());
         }
@@ -753,13 +762,7 @@
                 headers: { ...erpHeaders, 'Content-Type': 'application/json' }
             });
             if (!res.ok && res.status === 449) {
-                res = await gmRequest({
-                    method: 'POST',
-                    url: `${ERP_BASE}/api/admin/teacher/study/lessons/${scheduleId}/finish?force`,
-                    data: JSON.stringify({ summary_message: '', skip_summary: true }),
-                    expectJson: true,
-                    headers: { ...erpHeaders, 'Content-Type': 'application/json' }
-                });
+                return { ok: false, needsForce: true, status: 449, error: 'ERP требует подтвердить принудительное завершение' };
             }
             return res;
         });
@@ -894,6 +897,19 @@
                     sameOriginFetch('/api/admin/teacher/study/archive?page=1')
                 ]);
                 result = { erpStudy, erpArchive };
+            } else if (action === 'FETCH_DETAIL') {
+                try {
+                    const r = await fetch(`/admin/teacher-study/${payload.scheduleId}`, { credentials: 'same-origin' });
+                    if ((r.redirected && r.url.includes('/login')) || r.status === 401 || r.status === 403 || r.status === 419) {
+                        result = { ok: false, authRequired: true, status: r.status };
+                    } else if (!r.ok) {
+                        result = { ok: false, unreachable: r.status >= 500, status: r.status, error: `HTTP ${r.status}` };
+                    } else {
+                        result = { ok: true, html: await r.text() };
+                    }
+                } catch (e) {
+                    result = { ok: false, unreachable: true, error: String(e) };
+                }
             } else if (action === 'START') {
                 result = await sameOriginFetch(`/api/admin/teacher/study/lessons/${payload.scheduleId}`, { method: 'POST' });
             } else if (action === 'FINISH') {
@@ -905,10 +921,7 @@
                     body: JSON.stringify({ summary_message: '', skip_summary: true })
                 });
                 if (!result.ok && result.status === 449) {
-                    result = await sameOriginFetch(`/api/admin/teacher/study/lessons/${payload.scheduleId}/finish?force`, {
-                        method: 'POST',
-                        body: JSON.stringify({ summary_message: '', skip_summary: true })
-                    });
+                    result = { ok: false, needsForce: true, status: 449, error: 'ERP требует подтвердить принудительное завершение' };
                 }
             } else if (action === 'SAVE_COINS') {
                 await sameOriginFetch(`/api/admin/coin/list/user/${payload.userId}/journal/${payload.journalId}`);
