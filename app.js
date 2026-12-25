@@ -208,6 +208,31 @@
     return `${d}.${m}`;
   }
 
+  function getDayDiffFromToday(iso) {
+    if (!iso || iso.length < 10) return null;
+    const [ty, tm, td] = getTodayISO().split('-').map(Number);
+    const [y, m, d] = iso.split('-').map(Number);
+    const a = new Date(ty, tm - 1, td);
+    const b = new Date(y, m - 1, d);
+    return Math.round((b - a) / 86400000);
+  }
+
+  function formatRelativeDay(iso) {
+    const diff = getDayDiffFromToday(iso);
+    if (diff === 0) return 'сегодня';
+    if (diff === 1) return 'завтра';
+    if (diff === 2) return 'послезавтра';
+    return formatDayMonth(iso);
+  }
+
+  function formatTicketDayLabel(iso) {
+    if (!iso || iso.length < 10) return '';
+    const diff = getDayDiffFromToday(iso);
+    if (diff === 1) return `завтра (${formatDayMonth(iso)})`;
+    if (diff === 2) return `послезавтра (${formatDayMonth(iso)})`;
+    return formatDayMonth(iso);
+  }
+
   function timeToMin(hhmm) {
     if (!hhmm || !hhmm.includes(':')) return 0;
     const [h, m] = hhmm.split(':').map(Number);
@@ -971,7 +996,7 @@
     }
 
     // Date label
-    document.getElementById('date-label').textContent = selectedDate === getTodayISO() ? 'сегодня' : formatDayMonth(selectedDate);
+    document.getElementById('date-label').textContent = formatRelativeDay(selectedDate);
   }
 
   function renderSystemNotices() {
@@ -1892,9 +1917,10 @@
     const type = prefill.type && ISSUE_TYPES[prefill.type] ? prefill.type : 'no_lessons';
     const group = prefill.group || (lessons[0]?.entityName || '');
     const student = prefill.student || '';
-    const extra = { onlyInErp: prefill.onlyInErp || null, onlyInCrm: prefill.onlyInCrm || null, lesson: prefill.lesson || null };
+    const targetLesson = prefill.lesson || lessons.find((x) => x.entityName === group) || null;
+    const date = prefill.date || targetLesson?.date || selectedDate;
+    const extra = { onlyInErp: prefill.onlyInErp || null, onlyInCrm: prefill.onlyInCrm || null, lesson: prefill.lesson || null, date };
     if (type === 'roster_mismatch' && !extra.onlyInErp && !extra.onlyInCrm) {
-      const targetLesson = extra.lesson || lessons.find((x) => x.entityName === group);
       if (targetLesson) {
         const hasErpRoster = Boolean(targetLesson.erp?.detail?.students?.length > 0);
         extra.onlyInErp = targetLesson.students.filter((s) => !s.inCrm && s.inErp).map((s) => s.name);
@@ -1905,6 +1931,7 @@
       type,
       group,
       student,
+      date,
       extra,
       textManual: false,
       sourceWarningId: prefill.sourceWarningId || null,
@@ -1916,13 +1943,15 @@
 
   function generateTicketText(type, group, student, extra = {}) {
     const meta = ISSUE_TYPES[type] || ISSUE_TYPES.other;
-    if (type === 'no_lessons') return `${group}\n${student}\nзакончились занятия (0 ост.), передайте в продление, пожалуйста`;
-    if (type === 'frozen_came') return `${group}\n${student}\nпришёл(ла) на занятие, но стоит заморозка. Снимите, пожалуйста`;
+    const dayTag = extra.date && extra.date !== getTodayISO() ? `Урок на ${formatTicketDayLabel(extra.date)}\n` : '';
+    if (type === 'no_lessons') return `${dayTag}${group}\n${student}\nзакончились занятия (0 ост.), передайте в продление, пожалуйста`;
+    if (type === 'frozen_came') return `${dayTag}${group}\n${student}\nпришёл(ла) на занятие, но стоит заморозка. Снимите, пожалуйста`;
     if (type === 'roster_mismatch') {
       const lines = [group || ''].filter(Boolean);
       const onlyErp = extra.onlyInErp || [];
       const onlyCrm = extra.onlyInCrm || [];
       if (onlyErp.length || onlyCrm.length) {
+        if (dayTag) lines.unshift(`Урок на ${formatTicketDayLabel(extra.date)}`);
         lines.push('Списки учеников расходятся:');
         if (onlyErp.length) {
           lines.push('', 'Есть в ERP, но нет в CRM:');
@@ -1935,16 +1964,18 @@
         return lines.join('\n');
       }
     }
-    return `${group ? group + '\n' : ''}${student ? student + '\n' : ''}${meta.label}`;
+    return `${dayTag}${group ? group + '\n' : ''}${student ? student + '\n' : ''}${meta.label}`;
   }
 
   function buildNewTicketHtml() {
     const d = activeTicketDraft;
     const meta = ISSUE_TYPES[d.type] || ISSUE_TYPES.other;
+    const isNonToday = Boolean(d.date && d.date !== getTodayISO());
     return `
       <div class="modal-header">
         ${icon('ticket-plus', 'action')}
         <h2 class="modal-title">Новое обращение</h2>
+        ${isNonToday ? `<span class="warn-badge urgent" style="margin-left:auto;">${icon('hex-alert')}<span>Урок на ${esc(formatTicketDayLabel(d.date))}</span></span>` : ''}
       </div>
       <div class="new-ticket-fields">
         <select class="reason-select" onchange="changeTicketDraftType(this.value)">
@@ -2666,7 +2697,7 @@
     },
     changeTicketDraftType: (type) => {
       activeTicketDraft.type = type;
-      activeTicketDraft.text = generateTicketText(type, activeTicketDraft.group, activeTicketDraft.student);
+      activeTicketDraft.text = generateTicketText(type, activeTicketDraft.group, activeTicketDraft.student, activeTicketDraft.extra || {});
       refreshTopModal('new-ticket', (p) => { p.innerHTML = buildNewTicketHtml(); });
     },
     toggleTicketTextEdit: () => {
