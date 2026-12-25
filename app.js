@@ -5,7 +5,7 @@
 (() => {
   'use strict';
 
-  const REQUIRED_SCRIPT_VERSION = '2.0.9';
+  const REQUIRED_SCRIPT_VERSION = '2.0.10';
   const LS_BACKUP_KEY = 'kvant_touch_store_v2_backup';
   const THIRTY_DAYS_MS = 30 * 24 * 60 * 60 * 1000;
 
@@ -1409,8 +1409,8 @@
       const streakChip = st.streak > 0 ? `<span class="meta-chip">${icon('flame')}<span>${st.streak}</span></span>` : '';
       const pauseChip = st.paused ? `<span class="meta-chip">${icon('snow')}<span>Заморозка</span></span>` : '';
       const mismatchChip = erpRosterLoaded && !st.inErp
-        ? `<span class="warn-badge normal static">${icon('tri-alert')}<span>Нет в ERP</span></span>`
-        : (!st.inCrm ? `<span class="warn-badge normal static">${icon('tri-alert')}<span>Нет в CRM</span></span>` : '');
+        ? `<button class="warn-badge normal" type="button" onclick="openRosterTicketForStudent('${esc(l.id)}','${esc(st.cid)}')">${icon('tri-alert')}<span>Нет в ERP</span></button>`
+        : (!st.inCrm ? `<button class="warn-badge normal" type="button" onclick="openRosterTicketForStudent('${esc(l.id)}','${esc(st.cid)}')">${icon('tri-alert')}<span>Нет в CRM</span></button>` : '');
 
       const kkDraft = calcKkTotal(sd.kkForm);
       const kkInactive = !st.inErp || !st.connectedInErp;
@@ -1695,31 +1695,77 @@
   function openNewTicketFromWarning(warningId) {
     const w = pendingWarnings.find((x) => x.id === warningId);
     if (!w) { openNewTicketModal(); return; }
+    const l = lessons.find((x) => x.id === w.lessonId) || null;
     openNewTicketModal({
       type: w.type,
       group: w.groupName,
       student: w.studentName || '',
+      lesson: l,
       sourceWarningId: w.id
+    });
+  }
+
+  function openRosterTicketForStudent(lessonId, cid) {
+    const l = lessons.find((x) => x.id === lessonId);
+    const st = l?.students.find((s) => s.cid === cid);
+    if (!l || !st) return;
+    const onlyInErp = !st.inCrm ? [st.name] : [];
+    const onlyInCrm = st.inCrm && !st.inErp ? [st.name] : [];
+    openNewTicketModal({
+      type: 'roster_mismatch',
+      group: l.entityName,
+      student: st.name,
+      onlyInErp,
+      onlyInCrm,
+      sourceWarningId: `roster_mismatch:${l.crm?.crmId || l.erp?.scheduleId || l.id}:`
     });
   }
 
   function openNewTicketModal(prefill = {}) {
     const type = prefill.type && ISSUE_TYPES[prefill.type] ? prefill.type : 'no_lessons';
+    const group = prefill.group || (lessons[0]?.entityName || '');
+    const student = prefill.student || '';
+    const extra = { onlyInErp: prefill.onlyInErp || null, onlyInCrm: prefill.onlyInCrm || null, lesson: prefill.lesson || null };
+    if (type === 'roster_mismatch' && !extra.onlyInErp && !extra.onlyInCrm) {
+      const targetLesson = extra.lesson || lessons.find((x) => x.entityName === group);
+      if (targetLesson) {
+        const hasErpRoster = Boolean(targetLesson.erp?.detail?.students?.length > 0);
+        extra.onlyInErp = targetLesson.students.filter((s) => !s.inCrm && s.inErp).map((s) => s.name);
+        extra.onlyInCrm = hasErpRoster ? targetLesson.students.filter((s) => s.inCrm && !s.inErp).map((s) => s.name) : [];
+      }
+    }
     activeTicketDraft = {
       type,
-      group: prefill.group || (lessons[0]?.entityName || ''),
-      student: prefill.student || '',
+      group,
+      student,
       sourceWarningId: prefill.sourceWarningId || null,
-      text: generateTicketText(type, prefill.group || (lessons[0]?.entityName || ''), prefill.student || ''),
+      text: generateTicketText(type, group, student, extra),
       editing: false
     };
     pushModal('new-ticket', '', buildNewTicketHtml());
   }
 
-  function generateTicketText(type, group, student) {
+  function generateTicketText(type, group, student, extra = {}) {
     const meta = ISSUE_TYPES[type] || ISSUE_TYPES.other;
     if (type === 'no_lessons') return `${group}\n${student}\nзакончились занятия (0 ост.), передайте в продление, пожалуйста`;
     if (type === 'frozen_came') return `${group}\n${student}\nпришёл(ла) на занятие, но стоит заморозка. Снимите, пожалуйста`;
+    if (type === 'roster_mismatch') {
+      const lines = [group || ''].filter(Boolean);
+      const onlyErp = extra.onlyInErp || [];
+      const onlyCrm = extra.onlyInCrm || [];
+      if (onlyErp.length || onlyCrm.length) {
+        lines.push('Списки учеников расходятся:');
+        if (onlyErp.length) {
+          lines.push('', 'Есть в ERP, но нет в CRM:');
+          onlyErp.forEach((n) => lines.push(`— ${n}`));
+        }
+        if (onlyCrm.length) {
+          lines.push('', 'Есть в CRM, но нет в ERP:');
+          onlyCrm.forEach((n) => lines.push(`— ${n}`));
+        }
+        return lines.join('\n');
+      }
+    }
     return `${group ? group + '\n' : ''}${student ? student + '\n' : ''}${meta.label}`;
   }
 
@@ -1967,7 +2013,7 @@
       if (p.showPicker) p.showPicker(); else p.click();
     },
     onDateChange: (v) => { if (v) { selectedDate = v; fetchToday(); } },
-    openHelpModal, openTicketsModal, openAttentionModal, openNewTicketModal,
+    openHelpModal, openTicketsModal, openAttentionModal, openNewTicketModal, openRosterTicketForStudent,
     fetchToday,
     openNewTicketFromWarning, openTicketChat, openSettingsModal, openLinksModal,
     openEditLinkModal, openLessonModal, openKkModal, openStudentNoteModal, openExternal,
@@ -1982,8 +2028,14 @@
     startTalkRecording: (id) => {
       const l = lessons.find((x) => x.id === id);
       if (!store.settings.talkUrl) { openSettingsModal(); return; }
-      const recordName = `${l?.entityName || ''} — ${l?.title || ''}`.trim();
-      callBridge('OPEN_TALK_REC', { url: store.settings.talkUrl, recordName });
+      const erpGroup = l?.erp?.groupTitle || l?.entityName || '';
+      const erpLesson = l?.erp?.lessonTitle || l?.title || '';
+      const recordName = `${erpGroup} ${erpLesson}`.replace(/\s+/g, ' ').trim();
+      callBridge('OPEN_TALK_REC', {
+        url: store.settings.talkUrl,
+        recordName,
+        autoClose: Boolean(store.settings.autoCloseTalk)
+      });
     },
     quickAdjustKk: (lessonId, cid, delta) => {
       const l = lessons.find((x) => x.id === lessonId);
