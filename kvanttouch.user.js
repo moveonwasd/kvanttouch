@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         ((квантtouch))
 // @namespace    https://moveonwasd.github.io/kvanttouch/
-// @version      2.0.13
+// @version      2.0.14
 // @description  Мост для синхронизации AlfaCRM, ERP Квантастика, Контур.Толк и Битрикс24 в едином интерфейсе ((квантtouch))
 // @author       Kvantastica
 // @updateURL    https://moveonwasd.github.io/kvanttouch/kvanttouch.user.js
@@ -29,7 +29,7 @@
     'use strict';
 
     const host = window.location.hostname;
-    const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info.script) ? GM_info.script.version : '2.0.13';
+    const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info.script) ? GM_info.script.version : '2.0.14';
     const STORE_KEY = 'kvant_touch_store_v2';
 
     const CRM_BASE = 'https://codeclassonline.s20.online';
@@ -353,8 +353,8 @@
                 journalId: s.journalId || s.journal_id || s.id || null,
                 name: extractErpStudentName(s),
                 connected: s.connected,
-                coinsTotal: s.coins ?? s.total_coins ?? 0,
-                coinsLesson: s.coinsLesson ?? s.lesson_coins ?? 0
+                coinsTotal: Number(s.coins ?? s.total_coins ?? 0) || 0,
+                coinsLesson: Number(s.coinsLesson ?? s.lesson_coins ?? 0) || 0
             })).filter((s) => s.name);
 
             const hasKnownPayload = Boolean(
@@ -811,6 +811,22 @@
         });
     }
 
+    async function erpListCoins(userId, journalId) {
+        return erpApiWithFallback('LIST_COINS', { userId, journalId }, () => gmRequest({
+            url: `${ERP_BASE}/api/admin/coin/list/user/${userId}/journal/${journalId}`,
+            expectJson: true,
+            headers: erpHeaders
+        }));
+    }
+
+    async function erpDeleteCoin(coinId, userId) {
+        return erpApiWithFallback('DELETE_COIN', { coinId, userId }, () => gmRequest({
+            url: `${ERP_BASE}/api/admin/coin/delete/${coinId}/${userId}`,
+            expectJson: true,
+            headers: erpHeaders
+        }));
+    }
+
     async function erpSaveCoins(userId, journalId, formObj) {
         return erpApiWithFallback('SAVE_COINS', { userId, journalId, form: formObj }, async () => {
             // Fresh read existing coins list before submitting
@@ -875,6 +891,31 @@
                 send('ACTION_RESULT', await erpFinishLesson(payload.scheduleId, payload.lessonCommunicationsEnabled), requestId);
             } else if (type === 'ERP_SAVE_COINS') {
                 send('ACTION_RESULT', await erpSaveCoins(payload.userId, payload.journalId, payload.form), requestId);
+            } else if (type === 'ERP_LIST_COINS') {
+                send('ACTION_RESULT', await erpListCoins(payload.userId, payload.journalId), requestId);
+            } else if (type === 'ERP_DELETE_COIN') {
+                send('ACTION_RESULT', await erpDeleteCoin(payload.coinId, payload.userId), requestId);
+            } else if (type === 'GRAB_TALK_REC') {
+                let talkOrigin = 'https://kvantastica.ktalk.ru';
+                try { if (payload?.talkUrl) talkOrigin = new URL(payload.talkUrl).origin; } catch (e) {}
+                const reqId = `trec-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+                let settled = false;
+                let bgTab = null;
+                let lid = null;
+                let timer = null;
+                const done = (result) => {
+                    if (settled) return;
+                    settled = true;
+                    if (lid !== null) { try { GM_removeValueChangeListener(lid); } catch (e) {} }
+                    if (timer) clearTimeout(timer);
+                    if (bgTab && typeof bgTab.close === 'function') { try { bgTab.close(); } catch (e) {} }
+                    send('ACTION_RESULT', result, requestId);
+                };
+                lid = GM_addValueChangeListener('kvant_talk_rec_v2', (name, oldVal, newVal) => {
+                    if (newVal && newVal.reqId === reqId) done(newVal);
+                });
+                timer = setTimeout(() => done({ ok: false, error: 'Таймаут получения ссылки из Толка — откройте «Записи» вручную' }), 35000);
+                bgTab = GM_openInTab(`${talkOrigin}/content/artifacts/recordings#kvant_grab=${encodeURIComponent(reqId)}`, { active: true });
             } else if (type === 'B24_CALL') {
                 send('ACTION_RESULT', await bitrixCall(payload.webhook, payload.method, payload.params), requestId);
             } else if (type === 'OPEN_TALK_REC') {
@@ -975,6 +1016,10 @@
                     method: 'POST',
                     body: JSON.stringify({ form: payload.form, user_id: payload.userId, journal_id: payload.journalId })
                 });
+            } else if (action === 'LIST_COINS') {
+                result = await sameOriginFetch(`/api/admin/coin/list/user/${payload.userId}/journal/${payload.journalId}`);
+            } else if (action === 'DELETE_COIN') {
+                result = await sameOriginFetch(`/api/admin/coin/delete/${payload.coinId}/${payload.userId}`);
             }
             GM_setValue('kvant_erp_res_v2', { reqId: req.reqId, result });
         }
@@ -997,6 +1042,111 @@
     // -------------------------------------------------------------------------
     else if (host.endsWith('ktalk.ru')) {
         const hash = window.location.hash || '';
+
+        // 3A. Auto-grab latest recording link from /content/artifacts/recordings
+        if (hash.includes('kvant_grab=')) {
+            const reqId = decodeURIComponent(hash.split('kvant_grab=')[1]);
+            try { history.replaceState(null, '', window.location.pathname + window.location.search); } catch (e) {}
+
+            // Capture URL written by Talk's "Copy link" button without needing readText permission
+            let capturedUrl = null;
+            try {
+                const origWrite = navigator.clipboard.writeText.bind(navigator.clipboard);
+                navigator.clipboard.writeText = (txt) => {
+                    if (typeof txt === 'string' && /^https?:\/\//i.test(txt.trim())) capturedUrl = txt.trim();
+                    return origWrite(txt);
+                };
+            } catch (e) {}
+
+            const toast = document.createElement('div');
+            toast.style.cssText = 'position:fixed;top:60px;right:18px;z-index:999999;background:rgba(33,0,63,0.96);color:#F6E9FF;border-radius:14px;padding:12px 16px;font-family:"TikTok Sans",system-ui,sans-serif;font-size:13.5px;box-shadow:0 14px 36px rgba(0,0,0,.45),inset 0 1px 0 rgba(246,233,255,.12);max-width:360px;';
+            const head = document.createElement('div');
+            head.style.cssText = 'font-size:12px;font-weight:700;color:#E2FA00;margin-bottom:4px;';
+            head.textContent = '((квантtouch))';
+            const body = document.createElement('div');
+            body.textContent = 'Открываем последнюю запись и включаем доступ по ссылке…';
+            toast.appendChild(head);
+            toast.appendChild(body);
+            document.body.appendChild(toast);
+
+            const finishGrab = (res) => {
+                GM_setValue('kvant_talk_rec_v2', { reqId, ...res });
+                body.textContent = res.ok ? 'Ссылка получена! Возвращаемся…' : (res.error || 'Не удалось получить ссылку');
+                setTimeout(() => { try { window.close(); } catch (e) {} }, 900);
+            };
+
+            const findElByText = (sel, re) => Array.from(document.querySelectorAll(sel)).find((el) => {
+                if (el.offsetParent === null) return false;
+                return re.test((el.textContent || el.getAttribute('aria-label') || el.getAttribute('title') || '').trim());
+            });
+
+            let step = 0; // 0=open latest recording, 1=open access settings, 2=set share anyone, 3=copy link
+            let tries = 0;
+            const iv = setInterval(async () => {
+                tries++;
+                if (tries > 60) {
+                    clearInterval(iv);
+                    finishGrab({ ok: false, error: 'Не удалось автоматически найти кнопки доступа/ссылки.' });
+                    return;
+                }
+                if (step === 0) {
+                    // Already on recording page with Access settings?
+                    const accessBtn = findElByText('button, a', /access settings|настройки доступа|share|поделиться/i);
+                    if (accessBtn) { accessBtn.click(); step = 2; return; }
+                    // Click first recording card link in Recordings list
+                    const recLink = document.querySelector('a[href*="/content/artifacts/recordings/"], a[href*="/recordings/"]');
+                    if (recLink && recLink.offsetParent !== null) {
+                        recLink.click();
+                        step = 1;
+                        return;
+                    }
+                    // Fallback: click card text inside list ("Today" / "Yesterday")
+                    const card = Array.from(document.querySelectorAll('div, article')).find((el) =>
+                        el.offsetParent !== null && /\b(today|yesterday|сегодня|вчера)\b/i.test(el.textContent || '') && el.querySelector('img, canvas, [style*="border-radius"]') && el.clientWidth > 180 && el.clientWidth < 460
+                    );
+                    if (card) { card.click(); step = 1; }
+                } else if (step === 1) {
+                    const accessBtn = findElByText('button, a', /access settings|настройки доступа|share|поделиться|доступ/i);
+                    if (accessBtn) { accessBtn.click(); step = 2; return; }
+                } else if (step === 2) {
+                    // If dropdown option "Anyone / Всем в интернете" is visible, click it
+                    const anyoneOpt = findElByText('[role="option"], [role="menuitem"], li, button, div', /everyone on the internet|share with anyone who has the link|anyone with the link|всем в интернете|по ссылке/i);
+                    const modalOpen = Boolean(findElByText('h1, h2, h3, div', /access settings|настройки доступа/i));
+                    if (!modalOpen) return;
+                    if (anyoneOpt) {
+                        const txt = (anyoneOpt.textContent || '').trim();
+                        if (/^share with anyone|^всем в интернете/i.test(txt)) {
+                            anyoneOpt.click();
+                            setTimeout(() => {
+                                const subOpt = findElByText('[role="option"], [role="menuitem"], li, button', /anyone|всем в интернете|everyone/i);
+                                if (subOpt && subOpt !== anyoneOpt) subOpt.click();
+                            }, 280);
+                        }
+                    }
+                    step = 3;
+                } else if (step === 3) {
+                    const copyBtn = findElByText('button, a', /copy link|скопировать ссылку|копировать ссылку/i);
+                    if (copyBtn) {
+                        copyBtn.click();
+                        setTimeout(async () => {
+                            let url = capturedUrl;
+                            if (!url) {
+                                try { url = (await navigator.clipboard.readText() || '').trim(); } catch (e) {}
+                            }
+                            if (!url && window.location.pathname.includes('/recordings/')) {
+                                url = window.location.href;
+                            }
+                            clearInterval(iv);
+                            if (url && /^https?:\/\//i.test(url)) finishGrab({ ok: true, url });
+                            else finishGrab({ ok: false, error: 'Нажали «Copy link» — вставьте ссылку из буфера вручную (Ctrl+V).' });
+                        }, 550);
+                        step = 4;
+                    }
+                }
+            }, 500);
+            return;
+        }
+
         if (!hash.includes('kvant_rec=')) return;
 
         let recMeta = { name: '', autoClose: false };
