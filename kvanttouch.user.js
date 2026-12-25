@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         ((квантtouch))
 // @namespace    https://moveonwasd.github.io/kvanttouch/
-// @version      2.0.12
+// @version      2.0.13
 // @description  Мост для синхронизации AlfaCRM, ERP Квантастика, Контур.Толк и Битрикс24 в едином интерфейсе ((квантtouch))
 // @author       Kvantastica
 // @updateURL    https://moveonwasd.github.io/kvanttouch/kvanttouch.user.js
@@ -29,7 +29,7 @@
     'use strict';
 
     const host = window.location.hostname;
-    const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info.script) ? GM_info.script.version : '2.0.12';
+    const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info.script) ? GM_info.script.version : '2.0.13';
     const STORE_KEY = 'kvant_touch_store_v2';
 
     const CRM_BASE = 'https://codeclassonline.s20.online';
@@ -1017,13 +1017,25 @@
             try { navigator.clipboard.writeText(recordName); } catch (e) {}
         }
 
-        // Subtle dark-violet status pill in the top-right corner (never blocks the Join button!)
+        // Clean violet card in the top-right corner, auto-dismisses smoothly
         const pill = document.createElement('div');
-        pill.style.cssText = 'position:fixed;top:56px;right:16px;z-index:999999;background:#21003F;color:#FFFFFF;border:2px solid #E2FA00;border-radius:999px;padding:8px 16px;font-family:system-ui,sans-serif;font-size:13px;box-shadow:0 12px 32px rgba(0,0,0,.45);display:flex;align-items:center;gap:10px;max-width:420px;';
-        const statusSpan = document.createElement('span');
-        statusSpan.textContent = recordName ? `((квантtouch)): «${recordName}»…` : '((квантtouch)): запуск записи…';
+        pill.style.cssText = 'position:fixed;top:60px;right:18px;z-index:999999;background:rgba(33,0,63,0.96);color:#F6E9FF;border-radius:14px;padding:12px 16px;font-family:"TikTok Sans",system-ui,sans-serif;font-size:13.5px;line-height:1.4;box-shadow:0 14px 36px rgba(0,0,0,.45),inset 0 1px 0 rgba(246,233,255,.12);max-width:340px;cursor:pointer;transition:opacity 240ms ease,transform 240ms ease;';
+        const titleLine = document.createElement('div');
+        titleLine.style.cssText = 'font-size:12px;font-weight:700;color:#E2FA00;margin-bottom:4px;letter-spacing:0.01em;';
+        titleLine.textContent = '((квантtouch))';
+        const statusSpan = document.createElement('div');
+        statusSpan.textContent = recordName ? `Запись: «${recordName}»` : 'Запуск записи…';
+        pill.appendChild(titleLine);
         pill.appendChild(statusSpan);
         document.body.appendChild(pill);
+
+        const dismissPill = () => {
+            pill.style.opacity = '0';
+            pill.style.transform = 'translateY(-6px)';
+            setTimeout(() => pill.remove(), 260);
+        };
+        pill.addEventListener('click', dismissPill);
+        setTimeout(dismissPill, 5000);
 
         const setNativeValue = (el, val) => {
             const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')?.set;
