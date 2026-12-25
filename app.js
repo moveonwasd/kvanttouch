@@ -79,7 +79,6 @@
         openMaterialsIn: 'tab',
         openLinksIn: 'tab',
         autoCloseTalk: true,
-        autoStartErp: false,
         warnHorizonDays: 1,
         studentAliases: ''
       },
@@ -2039,10 +2038,6 @@
           <input type="checkbox" class="kv-check" ${s.autoCloseTalk ? 'checked' : ''} onchange="updateSetting('autoCloseTalk', this.checked)">
           <span>Автоматически закрывать ссылки Контур.Толк в браузере после открытия приложения</span>
         </label>
-        <label class="setting-check">
-          <input type="checkbox" class="kv-check" ${s.autoStartErp ? 'checked' : ''} onchange="updateSetting('autoStartErp', this.checked)">
-          <span>Автоматически начинать урок в ERP за 15 минут до начала (если есть материалы)</span>
-        </label>
         <div class="setting-inline">
           <span>Открывать сохранённые ссылки</span>
           <select class="reason-select" onchange="updateSetting('openLinksIn', this.value)">
@@ -2846,7 +2841,7 @@
   const autoStartAttempted = new Set();
 
   async function checkAutoStartErp() {
-    if (!bridgeConnected || !store.settings.autoStartErp || selectedDate !== getTodayISO()) return;
+    if (!bridgeConnected || selectedDate !== getTodayISO()) return;
     const now = new Date();
     const nowMin = now.getHours() * 60 + now.getMinutes();
     for (const l of lessons) {
