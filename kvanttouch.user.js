@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         ((квантtouch))
 // @namespace    https://moveonwasd.github.io/kvanttouch/
-// @version      2.2.3
+// @version      2.2.4
 // @description  Мост для синхронизации AlfaCRM, ERP Квантастика, Контур.Толк и Битрикс24 в едином интерфейсе ((квантtouch))
 // @author       Kvantastica
 // @updateURL    https://moveonwasd.github.io/kvanttouch/kvanttouch.user.js
@@ -18,6 +18,7 @@
 // @grant        GM_xmlhttpRequest
 // @grant        GM_setValue
 // @grant        GM_getValue
+// @grant        GM_deleteValue
 // @grant        GM_addValueChangeListener
 // @grant        GM_removeValueChangeListener
 // @grant        GM_openInTab
@@ -30,7 +31,7 @@
     'use strict';
 
     const host = window.location.hostname;
-    const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info.script) ? GM_info.script.version : '2.2.3';
+    const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info.script) ? GM_info.script.version : '2.2.4';
     const STORE_KEY = 'kvant_touch_store_v2';
 
     const CRM_BASE = 'https://codeclassonline.s20.online';
@@ -386,7 +387,7 @@
                 ...absentList.map((s) => ({ ...s, connected: false }))
             ].map((s) => ({
                 userId: s.user_id || s.user?.id || s.id || null,
-                journalId: s.journalId || s.journal_id || s.id || null,
+                journalId: s.journalId || s.journal_id || null,
                 name: extractErpStudentName(s),
                 connected: s.connected,
                 coinsTotal: Number(s.coins ?? s.total_coins ?? 0) || 0,
@@ -480,9 +481,17 @@
         while (res.data?.links?.next && page < 8) {
             const list = res.data.data || [];
             if (stopFn && list.length > 0 && stopFn(list[list.length - 1])) break;
+            let nextUrl = '';
+            try {
+                const u = new URL(res.data.links.next, ERP_BASE);
+                if (u.origin !== ERP_BASE) break;
+                nextUrl = u.href;
+            } catch (e) { break; }
             page++;
-            const nextRes = await gmRequest({ url: res.data.links.next, expectJson: true, validate: isErpValid, headers: erpHeaders });
-            if (!nextRes.ok) break;
+            const nextRes = await gmRequest({ url: nextUrl, expectJson: true, validate: isErpValid, headers: erpHeaders });
+            if (!nextRes.ok) {
+                return { ok: false, partial: true, error: `Ошибка загрузки стр. ${page} ERP`, data: res.data };
+            }
             res.data.data = list.concat(nextRes.data.data || []);
             res.data.links = nextRes.data.links;
         }
@@ -904,13 +913,13 @@
     // -------------------------------------------------------------------------
     // ROLE 1: DASHBOARD (GitHub Pages)
     // -------------------------------------------------------------------------
-    if (host.includes('github.io')) {
+    if (host === 'moveonwasd.github.io' && window.location.pathname.startsWith('/kvanttouch/')) {
         const send = (type, payload, requestId) => {
-            window.postMessage({ source: 'KVANT_BRIDGE', type, payload, requestId, version: SCRIPT_VERSION }, '*');
+            window.postMessage({ source: 'KVANT_BRIDGE', type, payload, requestId, version: SCRIPT_VERSION }, window.location.origin);
         };
 
         window.addEventListener('message', async (event) => {
-            if (event.origin !== window.location.origin) return;
+            if (event.source !== window || event.origin !== window.location.origin) return;
             if (!event.data || event.data.source !== 'KVANT_UI') return;
             const { type, requestId, payload } = event.data;
 
@@ -998,24 +1007,56 @@
         }
 
         async function sameOriginFetch(url, opts = {}) {
+            const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+            const timer = ctrl ? setTimeout(() => ctrl.abort(), 12000) : null;
             try {
                 const res = await fetch(url, {
                     method: opts.method || 'GET',
                     credentials: 'same-origin',
                     body: opts.body,
+                    signal: ctrl ? ctrl.signal : undefined,
                     headers: buildErpSameOriginHeaders(Boolean(opts.body))
                 });
-                if ((res.redirected && res.url.includes('/login')) || res.status === 401 || res.status === 403 || res.status === 419) {
+                if ((res.redirected && res.url.includes('/login')) || res.status === 401 || res.status === 419) {
                     return { ok: false, authRequired: true, status: res.status };
                 }
-                if (!res.ok) return { ok: false, unreachable: res.status >= 500, status: res.status, error: `HTTP ${res.status}` };
+                if (res.status === 403) {
+                    return { ok: false, status: 403, error: 'Доступ запрещён (HTTP 403)' };
+                }
+                if (!res.ok) return { ok: false, unreachable: res.status >= 500 || res.status === 429, status: res.status, error: `HTTP ${res.status}` };
                 const text = await res.text();
                 if (text.trim().startsWith('<')) return { ok: false, authRequired: true };
                 return { ok: true, data: JSON.parse(text) };
             } catch (e) {
-                return { ok: false, unreachable: true, error: String(e) };
+                return { ok: false, unreachable: true, error: e?.name === 'AbortError' ? 'Таймаут (12с)' : String(e) };
+            } finally {
+                if (timer) clearTimeout(timer);
             }
         }
+
+        async function sameOriginFetchAllPages(basePath) {
+            const first = await sameOriginFetch(`${basePath}?page=1`);
+            if (!first.ok) return first;
+            let page = 1;
+            while (first.data?.links?.next && page < 8) {
+                let nextPath = '';
+                try {
+                    const u = new URL(first.data.links.next, ERP_BASE);
+                    if (u.origin !== ERP_BASE) break;
+                    nextPath = u.pathname + u.search;
+                } catch (e) { break; }
+                page++;
+                const nextRes = await sameOriginFetch(nextPath);
+                if (!nextRes.ok) {
+                    return { ok: false, partial: true, error: `Ошибка стр. ${page} ERP`, data: first.data };
+                }
+                first.data.data = (first.data.data || []).concat(nextRes.data.data || []);
+                first.data.links = nextRes.data.links;
+            }
+            return first;
+        }
+
+        const isNumId = (v) => /^\d+$/.test(String(v || ''));
 
         async function handleErpBridge(req) {
             if (!req || !req.reqId) return;
@@ -1027,57 +1068,86 @@
             let result;
             if (action === 'FETCH_LISTS') {
                 const [erpStudy, erpArchive] = await Promise.all([
-                    sameOriginFetch('/api/admin/teacher/study?page=1'),
-                    sameOriginFetch('/api/admin/teacher/study/archive?page=1')
+                    sameOriginFetchAllPages('/api/admin/teacher/study'),
+                    sameOriginFetchAllPages('/api/admin/teacher/study/archive')
                 ]);
                 result = { erpStudy, erpArchive };
             } else if (action === 'FETCH_DETAIL') {
-                try {
-                    const r = await fetch(`/admin/teacher-study/${payload.scheduleId}`, { credentials: 'same-origin' });
-                    if ((r.redirected && r.url.includes('/login')) || r.status === 401 || r.status === 403 || r.status === 419) {
-                        result = { ok: false, authRequired: true, status: r.status };
-                    } else if (!r.ok) {
-                        result = { ok: false, unreachable: r.status >= 500, status: r.status, error: `HTTP ${r.status}` };
-                    } else {
-                        result = { ok: true, html: await r.text() };
+                if (!isNumId(payload?.scheduleId)) {
+                    result = { ok: false, error: 'Некорректный scheduleId' };
+                } else {
+                    const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+                    const timer = ctrl ? setTimeout(() => ctrl.abort(), 12000) : null;
+                    try {
+                        const r = await fetch(`/admin/teacher-study/${encodeURIComponent(payload.scheduleId)}`, { credentials: 'same-origin', signal: ctrl ? ctrl.signal : undefined });
+                        if ((r.redirected && r.url.includes('/login')) || r.status === 401 || r.status === 419) {
+                            result = { ok: false, authRequired: true, status: r.status };
+                        } else if (!r.ok) {
+                            result = { ok: false, unreachable: r.status >= 500, status: r.status, error: `HTTP ${r.status}` };
+                        } else {
+                            result = { ok: true, html: await r.text() };
+                        }
+                    } catch (e) {
+                        result = { ok: false, unreachable: true, error: e?.name === 'AbortError' ? 'Таймаут (12с)' : String(e) };
+                    } finally {
+                        if (timer) clearTimeout(timer);
                     }
-                } catch (e) {
-                    result = { ok: false, unreachable: true, error: String(e) };
                 }
             } else if (action === 'START') {
-                result = await sameOriginFetch(`/api/admin/teacher/study/lessons/${payload.scheduleId}`, { method: 'POST' });
+                result = isNumId(payload?.scheduleId)
+                    ? await sameOriginFetch(`/api/admin/teacher/study/lessons/${encodeURIComponent(payload.scheduleId)}`, { method: 'POST' })
+                    : { ok: false, error: 'Некорректный scheduleId' };
             } else if (action === 'FINISH') {
-                if (payload.lessonCommunicationsEnabled) {
-                    await sameOriginFetch(`/api/admin/teacher/study/lessons/${payload.scheduleId}/summary`);
-                }
-                result = await sameOriginFetch(`/api/admin/teacher/study/lessons/${payload.scheduleId}/finish`, {
-                    method: 'POST',
-                    body: JSON.stringify({ summary_message: '', skip_summary: true })
-                });
-                if (!result.ok && result.status === 449 && !payload.force) {
-                    result = { ok: false, needsForce: true, status: 449, error: 'ERP требует подтвердить принудительное завершение' };
+                if (!isNumId(payload?.scheduleId)) {
+                    result = { ok: false, error: 'Некорректный scheduleId' };
+                } else {
+                    const sid = encodeURIComponent(payload.scheduleId);
+                    if (payload.lessonCommunicationsEnabled) {
+                        await sameOriginFetch(`/api/admin/teacher/study/lessons/${sid}/summary`);
+                    }
+                    result = await sameOriginFetch(`/api/admin/teacher/study/lessons/${sid}/finish${payload.force ? '?force' : ''}`, {
+                        method: 'POST',
+                        body: JSON.stringify({ summary_message: '', skip_summary: true })
+                    });
+                    if (!result.ok && result.status === 449 && !payload.force) {
+                        result = { ok: false, needsForce: true, status: 449, error: 'ERP требует подтвердить принудительное завершение' };
+                    }
                 }
             } else if (action === 'SAVE_COINS') {
-                await sameOriginFetch(`/api/admin/coin/list/user/${payload.userId}/journal/${payload.journalId}`);
-                result = await sameOriginFetch('/api/admin/coin/add-form', {
-                    method: 'POST',
-                    body: JSON.stringify({ form: payload.form, user_id: payload.userId, journal_id: payload.journalId })
-                });
+                if (!isNumId(payload?.userId) || !isNumId(payload?.journalId)) {
+                    result = { ok: false, error: 'Некорректные userId/journalId' };
+                } else {
+                    result = await sameOriginFetch('/api/admin/coin/add-form', {
+                        method: 'POST',
+                        body: JSON.stringify({ form: payload.form, user_id: payload.userId, journal_id: payload.journalId })
+                    });
+                }
             } else if (action === 'LIST_COINS') {
-                result = await sameOriginFetch(`/api/admin/coin/list/user/${payload.userId}/journal/${payload.journalId}`);
+                result = (isNumId(payload?.userId) && isNumId(payload?.journalId))
+                    ? await sameOriginFetch(`/api/admin/coin/list/user/${encodeURIComponent(payload.userId)}/journal/${encodeURIComponent(payload.journalId)}`)
+                    : { ok: false, error: 'Некорректные userId/journalId' };
             } else if (action === 'DELETE_COIN') {
-                result = await sameOriginFetch(`/api/admin/coin/delete/${payload.coinId}/${payload.userId}`);
+                result = (isNumId(payload?.coinId) && isNumId(payload?.userId))
+                    ? await sameOriginFetch(`/api/admin/coin/delete/${encodeURIComponent(payload.coinId)}/${encodeURIComponent(payload.userId)}`)
+                    : { ok: false, error: 'Некорректные coinId/userId' };
             }
             GM_setValue('kvant_erp_res_v2', { reqId: req.reqId, result });
         }
 
         const workerId = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+        // Single auto-pruned claims map (5-min TTL) instead of leaking kvant_erp_claim_* keys forever
         const claimReq = (reqId) => {
-            const claimKey = `kvant_erp_claim_${reqId}`;
-            const cur = GM_getValue(claimKey, null);
-            if (cur) return false;
-            GM_setValue(claimKey, workerId);
-            return GM_getValue(claimKey, null) === workerId;
+            const now = Date.now();
+            const raw = GM_getValue('kvant_erp_claims_v2', {});
+            const claims = (raw && typeof raw === 'object' && !Array.isArray(raw)) ? raw : {};
+            for (const k of Object.keys(claims)) {
+                if (!claims[k] || (now - (claims[k].ts || 0)) > 300000) delete claims[k];
+            }
+            if (claims[reqId]) return false;
+            claims[reqId] = { w: workerId, ts: now };
+            GM_setValue('kvant_erp_claims_v2', claims);
+            const after = GM_getValue('kvant_erp_claims_v2', {});
+            return after?.[reqId]?.w === workerId;
         };
 
         const hash = window.location.hash || '';
@@ -1106,7 +1176,10 @@
             })();
         } else {
             GM_addValueChangeListener('kvant_erp_req_v2', (name, oldVal, newVal, remote) => {
-                if (remote && newVal?.reqId && claimReq(newVal.reqId)) {
+                if (!remote || !newVal?.reqId) return;
+                if ((Date.now() - (newVal.ts || 0)) > 15000) return;
+                if (claimReq(newVal.reqId)) {
+                    GM_setValue('kvant_erp_req_v2', null);
                     handleErpBridge(newVal);
                 }
             });
@@ -1120,15 +1193,29 @@
         const hash = window.location.hash || '';
 
         // 3A. Auto-grab latest recording link from /content/artifacts/recordings
-        const savedGrabReq = (() => { try { return sessionStorage.getItem('kvant_grab_req'); } catch (e) { return null; } })();
+        const readGrabReq = () => {
+            try {
+                const raw = sessionStorage.getItem('kvant_grab_req');
+                if (!raw) return null;
+                if (raw.startsWith('{')) {
+                    const obj = JSON.parse(raw);
+                    if (obj?.reqId && (Date.now() - (obj.ts || 0)) < 60000) return obj.reqId;
+                    sessionStorage.removeItem('kvant_grab_req');
+                    return null;
+                }
+                return raw;
+            } catch (e) { return null; }
+        };
+        const savedGrabReq = readGrabReq();
         if (hash.includes('kvant_grab=') || savedGrabReq) {
             const reqId = hash.includes('kvant_grab=')
                 ? decodeURIComponent(hash.split('kvant_grab=')[1])
                 : savedGrabReq;
-            try { sessionStorage.setItem('kvant_grab_req', reqId); } catch (e) {}
+            try { sessionStorage.setItem('kvant_grab_req', JSON.stringify({ reqId, ts: Date.now() })); } catch (e) {}
             if (window.location.pathname.includes('/recordings/')) {
                 try { history.replaceState(null, '', window.location.pathname + window.location.search); } catch (e) {}
             }
+            console.log('[kvanttouch] ktalk grab started:', { reqId, href: window.location.href });
 
             // Capture URL written by Talk's "Copy link" button (unsafeWindow + copy event + input fallback)
             let capturedUrl = null;
@@ -1142,7 +1229,7 @@
                     const orig = uw.navigator.clipboard.writeText.bind(uw.navigator.clipboard);
                     uw.navigator.clipboard.__kvPatched = true;
                     uw.navigator.clipboard.writeText = (t) => {
-                        console.log('[kvanttouch] clipboard.writeText intercepted:', String(t || '').slice(0, 120));
+                        console.log('[kvanttouch] clipboard.writeText intercepted (isUrl=' + /^https?:\/\//i.test(String(t || '').trim()) + ')');
                         saveIfUrl(t);
                         return orig(t).catch((err) => { console.warn('[kvanttouch] native clipboard rejected:', err); });
                     };
@@ -1151,16 +1238,17 @@
                     const origProto = uw.Clipboard.prototype.writeText;
                     uw.Clipboard.prototype.__kvPatched = true;
                     uw.Clipboard.prototype.writeText = function (t) {
-                        console.log('[kvanttouch] Clipboard.proto.writeText intercepted:', String(t || '').slice(0, 120));
+                        console.log('[kvanttouch] Clipboard.proto.writeText intercepted (isUrl=' + /^https?:\/\//i.test(String(t || '').trim()) + ')');
                         saveIfUrl(t);
                         return origProto.call(this, t).catch((err) => { console.warn('[kvanttouch] native proto clipboard rejected:', err); });
                     };
                 }
             } catch (e) {}
+            const onCopyCapture = (ev) => {
+                saveIfUrl(ev.clipboardData?.getData('text/plain'));
+            };
             try {
-                document.addEventListener('copy', (ev) => {
-                    saveIfUrl(ev.clipboardData?.getData('text/plain'));
-                }, true);
+                document.addEventListener('copy', onCopyCapture, true);
             } catch (e) {}
 
             const toast = document.createElement('div');
@@ -1174,8 +1262,13 @@
             toast.appendChild(body);
             document.body.appendChild(toast);
 
+            let grabSettled = false;
             const finishGrab = (res) => {
+                if (grabSettled) return;
+                grabSettled = true;
+                try { document.removeEventListener('copy', onCopyCapture, true); } catch (e) {}
                 try { sessionStorage.removeItem('kvant_grab_req'); } catch (e) {}
+                console.log('[kvanttouch] ktalk grab finish:', res);
                 GM_setValue('kvant_talk_rec_v2', { reqId, ...res });
                 body.textContent = res.ok ? 'Ссылка получена! Возвращаемся…' : (res.error || 'Не удалось получить ссылку');
                 if (res.ok) {
@@ -1192,6 +1285,7 @@
             let tries = 0;
             const iv = setInterval(async () => {
                 tries++;
+                if (tries === 1) console.log('[kvanttouch] ktalk grab poll tick #1, step=', step, 'url=', window.location.href);
                 if (tries > 60) {
                     clearInterval(iv);
                     finishGrab({ ok: false, error: 'Не удалось автоматически найти кнопки доступа/ссылки.' });
@@ -1199,9 +1293,10 @@
                 }
                 if (step === 0) {
                     const accessBtn = findElByText('button, a', /access settings|настройки доступа|share|поделиться/i);
-                    if (accessBtn) { accessBtn.click(); step = 2; return; }
+                    if (accessBtn) { console.log('[kvanttouch] ktalk step 0 -> 2 (accessBtn found)'); accessBtn.click(); step = 2; return; }
                     const recLink = document.querySelector('a[href*="/content/artifacts/recordings/"], a[href*="/recordings/"]');
                     if (recLink && recLink.offsetParent !== null) {
+                        console.log('[kvanttouch] ktalk step 0 -> 1 (recLink clicked):', recLink.getAttribute('href'));
                         recLink.click();
                         step = 1;
                         return;
@@ -1209,34 +1304,36 @@
                     const card = Array.from(document.querySelectorAll('article, [role="button"], div')).find((el) =>
                         el.offsetParent !== null && /\b(today|yesterday|сегодня|вчера)\b/i.test(el.textContent || '') && el.querySelector('img, canvas, [style*="border-radius"]') && el.clientWidth > 180 && el.clientWidth < 460
                     );
-                    if (card) { card.click(); step = 1; }
+                    if (card) { console.log('[kvanttouch] ktalk step 0 -> 1 (card clicked)'); card.click(); step = 1; }
                 } else if (step === 1) {
                     const accessBtn = findElByText('button, a', /access settings|настройки доступа|share|поделиться|доступ/i);
-                    if (accessBtn) { accessBtn.click(); step = 2; return; }
+                    if (accessBtn) { console.log('[kvanttouch] ktalk step 1 -> 2 (accessBtn clicked)'); accessBtn.click(); step = 2; return; }
                 } else if (step === 2) {
                     const modalOpen = Boolean(findElByText('h1, h2, h3, [role="dialog"]', /access settings|настройки доступа/i));
                     if (!modalOpen) return;
                     const anyoneOpt = findElByText('[role="option"], [role="menuitem"], li, button', /everyone on the internet|share with anyone who has the link|anyone with the link|всем в интернете|по ссылке/i);
                     if (anyoneOpt) {
                         const txt = (anyoneOpt.textContent || '').trim();
-                        if (/share with anyone|всем в интернете/i.test(txt)) {
+                        console.log('[kvanttouch] ktalk step 2 option found:', txt);
+                        if (/share with anyone|anyone with the link|всем в интернете|по ссылке/i.test(txt)) {
                             anyoneOpt.click();
                             step = 2.5;
                             setTimeout(() => {
-                                const subOpt = findElByText('[role="option"], [role="menuitem"], li, button', /anyone|всем в интернете|everyone/i);
+                                const subOpt = findElByText('[role="option"], [role="menuitem"], li, button', /anyone|всем в интернете|everyone|по ссылке/i);
                                 if (subOpt && subOpt !== anyoneOpt) subOpt.click();
-                                setTimeout(() => { step = 3; }, 350);
+                                setTimeout(() => { console.log('[kvanttouch] ktalk step 2.5 -> 3'); step = 3; }, 350);
                             }, 320);
                             return;
                         }
                     }
+                    console.log('[kvanttouch] ktalk step 2 -> 3 (no access option needed/matched)');
                     step = 3;
                 } else if (step === 2.5) {
                     // waiting for share dropdown selection to finish
                 } else if (step === 3) {
                     const copyBtn = findElByText('button, a', /copy link|скопировать ссылку|копировать ссылку/i);
                     if (copyBtn) {
-                        console.log('[kvanttouch] ktalk grab clicking copyBtn:', copyBtn.tagName, (copyBtn.textContent || '').trim(), copyBtn.getAttribute('href') || '');
+                        console.log('[kvanttouch] ktalk step 3 clicking copyBtn:', copyBtn.tagName, (copyBtn.textContent || '').trim(), copyBtn.getAttribute('href') || '');
                         if (copyBtn.tagName === 'A' && copyBtn.href) saveIfUrl(copyBtn.href);
                         copyBtn.click();
                         step = 4;
@@ -1250,7 +1347,7 @@
                             if (!url) {
                                 try { saveIfUrl(await navigator.clipboard.readText()); url = capturedUrl; } catch (e) {}
                             }
-                            console.log('[kvanttouch] ktalk grab result url:', url, 'location:', window.location.href);
+                            console.log('[kvanttouch] ktalk grab result url:', Boolean(url), 'location:', window.location.href);
                             clearInterval(iv);
                             if (url && /^https?:\/\//i.test(url)) finishGrab({ ok: true, url });
                             else finishGrab({ ok: false, error: 'Не удалось перехватить ссылку из «Copy link» — проверьте консоль (F12)' });
