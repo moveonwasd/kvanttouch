@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         ((квантtouch))
 // @namespace    https://moveonwasd.github.io/kvanttouch/
-// @version      2.1.1
+// @version      2.1.2
 // @description  Мост для синхронизации AlfaCRM, ERP Квантастика, Контур.Толк и Битрикс24 в едином интерфейсе ((квантtouch))
 // @author       Kvantastica
 // @updateURL    https://moveonwasd.github.io/kvanttouch/kvanttouch.user.js
@@ -22,6 +22,7 @@
 // @grant        GM_removeValueChangeListener
 // @grant        GM_openInTab
 // @grant        window.close
+// @grant        unsafeWindow
 // @run-at       document-idle
 // ==/UserScript==
 
@@ -29,7 +30,7 @@
     'use strict';
 
     const host = window.location.hostname;
-    const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info.script) ? GM_info.script.version : '2.1.1';
+    const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info.script) ? GM_info.script.version : '2.1.2';
     const STORE_KEY = 'kvant_touch_store_v2';
 
     const CRM_BASE = 'https://codeclassonline.s20.online';
@@ -1129,18 +1130,24 @@
                 try { history.replaceState(null, '', window.location.pathname + window.location.search); } catch (e) {}
             }
 
-            // Capture URL written by Talk's "Copy link" button in the page world
+            // Capture URL written by Talk's "Copy link" button (unsafeWindow + copy event + input fallback)
             let capturedUrl = null;
+            const saveIfUrl = (txt) => {
+                const s = String(txt || '').trim();
+                if (/^https?:\/\//i.test(s)) capturedUrl = s;
+            };
             try {
-                window.addEventListener('kvant_clip_url', (ev) => {
-                    if (ev.detail && /^https?:\/\//i.test(String(ev.detail).trim())) {
-                        capturedUrl = String(ev.detail).trim();
-                    }
-                });
-                const s = document.createElement('script');
-                s.textContent = `(() => { if (!navigator.clipboard || navigator.clipboard.__kvPatched) return; navigator.clipboard.__kvPatched = true; const orig = navigator.clipboard.writeText.bind(navigator.clipboard); navigator.clipboard.writeText = (t) => { try { window.dispatchEvent(new CustomEvent('kvant_clip_url', { detail: String(t || '') })); } catch (e) {} return orig(t); }; })();`;
-                (document.head || document.documentElement).appendChild(s);
-                s.remove();
+                const uw = typeof unsafeWindow !== 'undefined' ? unsafeWindow : window;
+                if (uw.navigator?.clipboard && !uw.navigator.clipboard.__kvPatched) {
+                    const orig = uw.navigator.clipboard.writeText.bind(uw.navigator.clipboard);
+                    uw.navigator.clipboard.__kvPatched = true;
+                    uw.navigator.clipboard.writeText = (t) => { saveIfUrl(t); return orig(t); };
+                }
+            } catch (e) {}
+            try {
+                document.addEventListener('copy', (ev) => {
+                    saveIfUrl(ev.clipboardData?.getData('text/plain'));
+                }, true);
             } catch (e) {}
 
             const toast = document.createElement('div');
@@ -1218,12 +1225,17 @@
                         setTimeout(async () => {
                             let url = capturedUrl;
                             if (!url) {
-                                try { url = (await navigator.clipboard.readText() || '').trim(); } catch (e) {}
+                                const inp = document.querySelector('input[value*="ktalk.ru"]');
+                                if (inp?.value) saveIfUrl(inp.value);
+                                url = capturedUrl;
+                            }
+                            if (!url) {
+                                try { saveIfUrl(await navigator.clipboard.readText()); url = capturedUrl; } catch (e) {}
                             }
                             clearInterval(iv);
                             if (url && /^https?:\/\//i.test(url)) finishGrab({ ok: true, url });
-                            else finishGrab({ ok: false, error: 'Нажали «Copy link» — вставьте ссылку из буфера вручную (Ctrl+V).' });
-                        }, 600);
+                            else finishGrab({ ok: false, error: 'Ссылка скопирована в буфер — вставьте через Ctrl+V' });
+                        }, 650);
                         step = 4;
                     }
                 }
