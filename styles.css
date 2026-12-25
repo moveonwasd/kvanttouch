@@ -972,25 +972,32 @@ textarea:focus-visible {
 
 .expanded-footer {
   display: flex;
-  align-items: flex-end;
-  justify-content: space-between;
+  flex-direction: column;
+  gap: 14px;
+  margin-top: 16px;
+}
+.expanded-footer-comment {
+  width: 100%;
+}
+.expanded-footer-row {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
   flex-wrap: wrap;
-  gap: 16px;
-  margin-top: 14px;
+  gap: 10px;
 }
-.expanded-footer-left {
+.expanded-footer-actions {
   display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 12px;
-  flex: 1;
-  min-width: 260px;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 10px;
 }
-.expanded-footer-right {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-  gap: 12px;
+.expanded-footer-remaining {
+  text-align: right;
+  font-size: 15px;
+  opacity: 0.92;
+  margin-top: 2px;
 }
 
 /* ---------- Tickets / Attention / Chat ---------- */
