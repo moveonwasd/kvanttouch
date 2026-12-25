@@ -5,7 +5,7 @@
 (() => {
   'use strict';
 
-  const REQUIRED_SCRIPT_VERSION = '2.0.6';
+  const REQUIRED_SCRIPT_VERSION = '2.0.7';
   const LS_BACKUP_KEY = 'kvant_touch_store_v2_backup';
   const THIRTY_DAYS_MS = 30 * 24 * 60 * 60 * 1000;
 
@@ -61,6 +61,7 @@
     wrong_lesson: { label: 'Не тот урок в ERP', level: 'urgent', needsGroup: true, needsStudent: false, fixedChat: 'Методисты / админы' },
     roster_mismatch: { label: 'Списки учеников расходятся', level: 'normal', needsGroup: true, needsStudent: false, fixedChat: 'Поддержка: педагоги и админы' },
     time_mismatch: { label: 'Не совпадает время CRM / ERP', level: 'normal', needsGroup: true, needsStudent: false, fixedChat: 'Поддержка: педагоги и админы' },
+    crm_overlap: { label: 'Пересечение уроков в CRM', level: 'urgent', needsGroup: true, needsStudent: false, fixedChat: 'Поддержка: педагоги и админы' },
     no_crm: { label: 'Мусорный урок в ERP (нет в CRM)', level: 'normal', needsGroup: true, needsStudent: false, fixedChat: 'Поддержка: педагоги и админы' },
     not_finished_erp: { label: 'Не завершён в ERP', level: 'urgent', needsGroup: true, needsStudent: false, fixedChat: 'Поддержка: педагоги и админы' },
     other: { label: 'Другое', level: 'normal', needsGroup: false, needsStudent: false, fixedChat: '' }
@@ -509,6 +510,23 @@
   // -------------------------------------------------------------------------
   // Merging CRM + ERP + Warnings
   // -------------------------------------------------------------------------
+  function cleanCrmTitle(raw) {
+    if (!raw) return '';
+    let txt = String(raw);
+    if (txt.includes('<') || txt.includes('&')) {
+      try {
+        const doc = new DOMParser().parseFromString(txt, 'text/html');
+        txt = (doc.body && doc.body.textContent) ? doc.body.textContent : txt.replace(/<[^>]*>/g, '');
+      } catch (e) {
+        txt = txt.replace(/<[^>]*>/g, '');
+      }
+    }
+    return txt
+      .replace(/\s+/g, ' ')
+      .replace(/\s*\(\s*\d+(?:\s*\/\s*\d+)?\s*\)\s*$/g, '')
+      .trim();
+  }
+
   function buildLessonsAndWarnings(payload) {
     const dateStr = payload.date || selectedDate;
     const isViewingToday = dateStr === getTodayISO();
@@ -541,7 +559,7 @@
           crmId: String(c.id),
           type: String(c.type) === '2' ? 'group' : 'individual',
           status: String(c.status), // 1 planned, 2 canceled, 3 conducted
-          title: c.title || '',
+          title: cleanCrmTitle(c.title || ''),
           startTime,
           endTime,
           startMin: timeToMin(startTime),
@@ -819,6 +837,38 @@
       });
     }
 
+    // Detect CRM time overlaps among non-canceled lessons on the selected date
+    const activeCrmLessons = result.filter((r) => r.crm && r.status !== '2');
+    for (let i = 0; i < activeCrmLessons.length; i++) {
+      for (let j = i + 1; j < activeCrmLessons.length; j++) {
+        const a = activeCrmLessons[i];
+        const b = activeCrmLessons[j];
+        if (a.startMin < b.endMin && b.startMin < a.endMin) {
+          const wa = {
+            id: `crm_overlap:${a.crm.crmId}:${b.crm.crmId}`,
+            type: 'crm_overlap',
+            level: 'urgent',
+            text: `Пересечение с ${b.startTime}–${b.endTime}`,
+            lessonId: a.id,
+            groupName: a.entityName,
+            date: dateStr
+          };
+          const wb = {
+            id: `crm_overlap:${b.crm.crmId}:${a.crm.crmId}`,
+            type: 'crm_overlap',
+            level: 'urgent',
+            text: `Пересечение с ${a.startTime}–${a.endTime}`,
+            lessonId: b.id,
+            groupName: b.entityName,
+            date: dateStr
+          };
+          a.warnings.push(wa);
+          b.warnings.push(wb);
+          warningsList.push(wa, wb);
+        }
+      }
+    }
+
     result.sort((a, b) => a.startMin - b.startMin);
 
     // Auto-resolve tickets ONLY for the currently loaded date (never across date switches!)
@@ -884,6 +934,12 @@
       chips.push(`<button class="warn-badge normal" onclick="openAttentionModal()" title="Несрочные предупреждения">${icon('tri-alert')}<span>${normalCount}</span></button>`);
     }
     countersEl.innerHTML = chips.join('');
+
+    // Hide ? help button when there are no active warnings
+    const helpBtn = document.getElementById('header-help-btn');
+    if (helpBtn) {
+      helpBtn.style.display = (urgentCount > 0 || normalCount > 0) ? 'inline-flex' : 'none';
+    }
 
     // Tickets button (white pill with stacked icon + count if unread updates)
     const unreadTotal = (store.tickets || []).reduce((sum, t) => sum + (t.status === 'open' ? (t.unread || 0) : 0), 0);
@@ -1230,10 +1286,70 @@
   // -------------------------------------------------------------------------
   // Modals: Expanded Lesson Card
   // -------------------------------------------------------------------------
+  async function syncLessonLiveOnOpen(lessonId) {
+    if (!bridgeConnected) return;
+    const l = lessons.find((x) => x.id === lessonId);
+    if (!l) return;
+    const ind = document.getElementById('lesson-save-ind');
+    if (ind) ind.textContent = 'Синхронизация…';
+
+    const res = await callBridge('FETCH_LESSON_LIVE', {
+      crmId: l.crm?.crmId || null,
+      status: l.status,
+      scheduleId: l.erp?.scheduleId || null
+    });
+    if (!res?.ok) {
+      if (ind) ind.textContent = 'Сохранено';
+      return;
+    }
+
+    let changed = false;
+    // Update ERP detail (connected students, coins, materials, presentation)
+    if (res.erpDetail && l.erp) {
+      l.erp.detail = res.erpDetail;
+      if (lastPayload?.details) lastPayload.details[l.erp.scheduleId] = res.erpDetail;
+      changed = true;
+    }
+
+    // For conducted lessons (or when no local edits exist), pull saved CRM attendance/notes/comment
+    if (res.crm) {
+      const draft = getDraft(l.id);
+      const isConducted = l.status === '3';
+      if (isConducted || !draft.note) {
+        if (typeof res.crm.note === 'string') draft.note = res.crm.note;
+      }
+      if (res.crm.topic && l.crm) l.crm.topic = res.crm.topic;
+      if (res.crm.videoUrl && l.crm) l.crm.videoUrl = res.crm.videoUrl;
+      Object.entries(res.crm.students || {}).forEach(([cid, sInfo]) => {
+        const st = l.students.find((x) => x.cid === cid);
+        if (!st) return;
+        const sd = getStudentDraft(l, st);
+        if (isConducted) {
+          sd.present = Boolean(sInfo.present);
+          if (sInfo.reasonId) sd.reasonId = String(sInfo.reasonId);
+          if (typeof sInfo.studentNote === 'string') sd.studentNote = sInfo.studentNote;
+        }
+      });
+      changed = true;
+    }
+
+    if (changed) {
+      if (lastPayload) {
+        buildLessonsAndWarnings(lastPayload);
+        renderAll();
+      }
+      const stillOpen = modalStack.some((m) => m.id === `lesson-${lessonId}`);
+      if (stillOpen) rerenderExpandedLesson(lessonId);
+    } else if (ind) {
+      ind.textContent = 'Сохранено';
+    }
+  }
+
   function openLessonModal(lessonId) {
     const l = lessons.find((x) => x.id === lessonId);
     if (!l) return;
     pushModal(`lesson-${l.id}`, 'wide', buildExpandedLessonHtml(l));
+    syncLessonLiveOnOpen(l.id);
   }
 
   function buildExpandedLessonHtml(l) {
@@ -1676,6 +1792,10 @@
         <label class="setting-check">
           <input type="checkbox" class="kv-check" ${s.autoCloseTalk ? 'checked' : ''} onchange="updateSetting('autoCloseTalk', this.checked)">
           <span>Автоматически закрывать ссылки Контур.Толк в браузере после открытия приложения</span>
+        </label>
+        <label class="setting-check">
+          <input type="checkbox" class="kv-check" ${s.autoStartErp ? 'checked' : ''} onchange="updateSetting('autoStartErp', this.checked)">
+          <span>Автоматически начинать урок в ERP за 5 минут до начала (если есть материалы)</span>
         </label>
         <div class="setting-inline">
           <span>Открывать сохранённые ссылки</span>
@@ -2228,6 +2348,31 @@
     }
   });
 
+  const autoStartAttempted = new Set();
+
+  async function checkAutoStartErp() {
+    if (!bridgeConnected || !store.settings.autoStartErp || selectedDate !== getTodayISO()) return;
+    const now = new Date();
+    const nowMin = now.getHours() * 60 + now.getMinutes();
+    for (const l of lessons) {
+      if (!l.crm || l.status !== '1' || !l.erp) continue;
+      const sid = l.erp.scheduleId;
+      if (autoStartAttempted.has(sid)) continue;
+      if (l.erp.startAt || l.erp.endAt) continue;
+      if (!l.erp.flag || !l.erp.detail?.hasMaterials) continue;
+      if (nowMin < l.startMin - 5 || nowMin > l.endMin) continue;
+
+      autoStartAttempted.add(sid);
+      const res = await callBridge('ERP_START', { scheduleId: sid });
+      if (res?.ok) {
+        l.erp.startAt = new Date().toISOString();
+        showToast(`Урок ${l.entityName} начат в ERP`);
+      } else {
+        console.warn('[kvanttouch] Auto-start ERP failed for', sid, res);
+      }
+    }
+  }
+
   // Boot
   (async function boot() {
     try { await document.fonts.load('100px Blocky'); } catch (e) {}
@@ -2243,6 +2388,7 @@
       if (lastPayload && selectedDate === getTodayISO()) {
         buildLessonsAndWarnings(lastPayload);
         renderAll();
+        checkAutoStartErp();
       } else {
         renderLessons();
       }
