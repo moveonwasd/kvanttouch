@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         ((квантtouch))
 // @namespace    https://moveonwasd.github.io/kvanttouch/
-// @version      2.0.14
+// @version      2.1.0
 // @description  Мост для синхронизации AlfaCRM, ERP Квантастика, Контур.Толк и Битрикс24 в едином интерфейсе ((квантtouch))
 // @author       Kvantastica
 // @updateURL    https://moveonwasd.github.io/kvanttouch/kvanttouch.user.js
@@ -29,7 +29,7 @@
     'use strict';
 
     const host = window.location.hostname;
-    const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info.script) ? GM_info.script.version : '2.0.14';
+    const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info.script) ? GM_info.script.version : '2.1.0';
     const STORE_KEY = 'kvant_touch_store_v2';
 
     const CRM_BASE = 'https://codeclassonline.s20.online';
@@ -135,17 +135,17 @@
         const openCh = src[start];
         const closeCh = openCh === '[' ? ']' : '}';
         let depth = 0;
-        let inStr = false;
+        let quote = null;
         let escaped = false;
         for (let i = start; i < src.length; i++) {
             const ch = src[i];
-            if (inStr) {
+            if (quote) {
                 if (escaped) escaped = false;
                 else if (ch === '\\') escaped = true;
-                else if (ch === '"') inStr = false;
+                else if (ch === quote) quote = null;
                 continue;
             }
-            if (ch === '"') inStr = true;
+            if (ch === '"' || ch === "'") quote = ch;
             else if (ch === openCh) depth++;
             else if (ch === closeCh) {
                 depth--;
@@ -162,10 +162,45 @@
     }
 
     function extractPropValue(block, propName) {
-        const re = new RegExp(`(?:^|[,{\\s])${propName}"?\\s*:\\s*`);
-        const m = re.exec(block);
-        if (!m) return undefined;
-        let pos = m.index + m[0].length;
+        // Scan strictly at top-level depth === 1 outside strings
+        let depth = 0;
+        let quote = null;
+        let escaped = false;
+        for (let i = 0; i < block.length; i++) {
+            const ch = block[i];
+            if (quote) {
+                if (escaped) escaped = false;
+                else if (ch === '\\') escaped = true;
+                else if (ch === quote) quote = null;
+                continue;
+            }
+            if (ch === '"' || ch === "'") {
+                if (depth === 1) {
+                    const rest = block.slice(i + 1);
+                    const qm = rest.match(new RegExp(`^${propName}${ch}\\s*:\\s*`));
+                    if (qm) {
+                        const pos = i + 1 + qm[0].length;
+                        return parseValueAt(block, pos);
+                    }
+                }
+                quote = ch;
+                continue;
+            }
+            if (ch === '{' || ch === '[') { depth++; continue; }
+            if (ch === '}' || ch === ']') { depth--; continue; }
+            if (depth === 1 && (i === 0 || /[,{\s]/.test(block[i - 1]))) {
+                const rest = block.slice(i);
+                const um = rest.match(new RegExp(`^${propName}\\s*:\\s*`));
+                if (um) {
+                    return parseValueAt(block, i + um[0].length);
+                }
+            }
+        }
+        return undefined;
+    }
+
+    function parseValueAt(block, startPos) {
+        let pos = startPos;
         while (pos < block.length && /\s/.test(block[pos])) pos++;
         const ch = block[pos];
         if (ch === '{' || ch === '[') {
@@ -188,7 +223,7 @@
             const val = extractPropValue(block, k);
             if (val !== undefined) out[k] = val;
         }
-        if (out.schedule || out.lesson || out.stages || out.journalPresent || out.journalMarked || out.journalsNot) {
+        if (out.schedule || out.lesson || out.stages || out.journalPresent || out.journalMarked || out.journalsNot || out.journalNot) {
             return out;
         }
         return null;
@@ -788,8 +823,8 @@
         }));
     }
 
-    async function erpFinishLesson(scheduleId, lessonCommunicationsEnabled) {
-        return erpApiWithFallback('FINISH', { scheduleId, lessonCommunicationsEnabled }, async () => {
+    async function erpFinishLesson(scheduleId, lessonCommunicationsEnabled, force = false) {
+        return erpApiWithFallback('FINISH', { scheduleId, lessonCommunicationsEnabled, force: Boolean(force) }, async () => {
             if (lessonCommunicationsEnabled) {
                 await gmRequest({
                     url: `${ERP_BASE}/api/admin/teacher/study/lessons/${scheduleId}/summary`,
@@ -797,14 +832,14 @@
                     headers: erpHeaders
                 });
             }
-            let res = await gmRequest({
+            const res = await gmRequest({
                 method: 'POST',
-                url: `${ERP_BASE}/api/admin/teacher/study/lessons/${scheduleId}/finish`,
+                url: `${ERP_BASE}/api/admin/teacher/study/lessons/${scheduleId}/finish${force ? '?force' : ''}`,
                 data: JSON.stringify({ summary_message: '', skip_summary: true }),
                 expectJson: true,
                 headers: { ...erpHeaders, 'Content-Type': 'application/json' }
             });
-            if (!res.ok && res.status === 449) {
+            if (!res.ok && res.status === 449 && !force) {
                 return { ok: false, needsForce: true, status: 449, error: 'ERP требует подтвердить принудительное завершение' };
             }
             return res;
@@ -847,6 +882,14 @@
 
     async function bitrixCall(webhookBase, method, params) {
         if (!webhookBase) return { ok: false, error: 'Не указан вебхук Битрикс24' };
+        let parsed;
+        try { parsed = new URL(webhookBase); } catch (e) { return { ok: false, error: 'Некорректный URL вебхука Б24' }; }
+        if (parsed.protocol !== 'https:' || !parsed.hostname.endsWith('.bitrix24.ru')) {
+            return { ok: false, error: 'Вебхук должен быть на https://*.bitrix24.ru' };
+        }
+        if (!/^[a-z0-9_.]+$/i.test(method || '')) {
+            return { ok: false, error: 'Недопустимый метод API Б24' };
+        }
         const clean = webhookBase.replace(/\/+$/, '');
         return gmRequest({
             method: 'POST',
@@ -888,7 +931,7 @@
             } else if (type === 'ERP_START') {
                 send('ACTION_RESULT', await erpStartLesson(payload.scheduleId), requestId);
             } else if (type === 'ERP_FINISH') {
-                send('ACTION_RESULT', await erpFinishLesson(payload.scheduleId, payload.lessonCommunicationsEnabled), requestId);
+                send('ACTION_RESULT', await erpFinishLesson(payload.scheduleId, payload.lessonCommunicationsEnabled, payload.force), requestId);
             } else if (type === 'ERP_SAVE_COINS') {
                 send('ACTION_RESULT', await erpSaveCoins(payload.userId, payload.journalId, payload.form), requestId);
             } else if (type === 'ERP_LIST_COINS') {
@@ -897,7 +940,10 @@
                 send('ACTION_RESULT', await erpDeleteCoin(payload.coinId, payload.userId), requestId);
             } else if (type === 'GRAB_TALK_REC') {
                 let talkOrigin = 'https://kvantastica.ktalk.ru';
-                try { if (payload?.talkUrl) talkOrigin = new URL(payload.talkUrl).origin; } catch (e) {}
+                try {
+                    const u = new URL(payload?.talkUrl || talkOrigin);
+                    if (u.protocol === 'https:' && u.hostname.endsWith('.ktalk.ru')) talkOrigin = u.origin;
+                } catch (e) {}
                 const reqId = `trec-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
                 let settled = false;
                 let bgTab = null;
@@ -1007,7 +1053,7 @@
                     method: 'POST',
                     body: JSON.stringify({ summary_message: '', skip_summary: true })
                 });
-                if (!result.ok && result.status === 449) {
+                if (!result.ok && result.status === 449 && !payload.force) {
                     result = { ok: false, needsForce: true, status: 449, error: 'ERP требует подтвердить принудительное завершение' };
                 }
             } else if (action === 'SAVE_COINS') {
@@ -1024,15 +1070,44 @@
             GM_setValue('kvant_erp_res_v2', { reqId: req.reqId, result });
         }
 
+        const workerId = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+        const claimReq = (reqId) => {
+            const claimKey = `kvant_erp_claim_${reqId}`;
+            const cur = GM_getValue(claimKey, null);
+            if (cur) return false;
+            GM_setValue(claimKey, workerId);
+            return GM_getValue(claimKey, null) === workerId;
+        };
+
         const hash = window.location.hash || '';
         if (hash.includes('kvant_sync=')) {
-            try {
-                const raw = decodeURIComponent(hash.split('kvant_sync=')[1]);
-                handleErpBridge(JSON.parse(raw)).then(() => setTimeout(() => { try { window.close(); } catch (e) {} }, 120));
-            } catch (e) {}
+            const rawHash = hash.split('kvant_sync=')[1];
+            try { history.replaceState(null, '', window.location.pathname + window.location.search); } catch (e) {}
+            (async () => {
+                try {
+                    const req = JSON.parse(decodeURIComponent(rawHash));
+                    const pending = GM_getValue('kvant_erp_req_v2', null);
+                    // CSRF guard: ONLY execute requests freshly originated by our dashboard
+                    const valid = pending && pending.reqId === req.reqId && pending.action === req.action && (Date.now() - (pending.ts || 0)) < 15000;
+                    if (!valid) {
+                        console.warn('[kvanttouch] Rejected unverified #kvant_sync= request');
+                        return;
+                    }
+                    GM_setValue('kvant_erp_req_v2', null);
+                    if (claimReq(req.reqId)) {
+                        await handleErpBridge(req);
+                    }
+                } catch (e) {
+                    console.warn('[kvanttouch] Invalid #kvant_sync= payload', e);
+                } finally {
+                    setTimeout(() => { try { window.close(); } catch (e) {} }, 120);
+                }
+            })();
         } else {
             GM_addValueChangeListener('kvant_erp_req_v2', (name, oldVal, newVal, remote) => {
-                if (remote && newVal?.reqId) handleErpBridge(newVal);
+                if (remote && newVal?.reqId && claimReq(newVal.reqId)) {
+                    handleErpBridge(newVal);
+                }
             });
         }
     }
@@ -1044,18 +1119,28 @@
         const hash = window.location.hash || '';
 
         // 3A. Auto-grab latest recording link from /content/artifacts/recordings
-        if (hash.includes('kvant_grab=')) {
-            const reqId = decodeURIComponent(hash.split('kvant_grab=')[1]);
-            try { history.replaceState(null, '', window.location.pathname + window.location.search); } catch (e) {}
+        const savedGrabReq = (() => { try { return sessionStorage.getItem('kvant_grab_req'); } catch (e) { return null; } })();
+        if (hash.includes('kvant_grab=') || savedGrabReq) {
+            const reqId = hash.includes('kvant_grab=')
+                ? decodeURIComponent(hash.split('kvant_grab=')[1])
+                : savedGrabReq;
+            try { sessionStorage.setItem('kvant_grab_req', reqId); } catch (e) {}
+            if (window.location.pathname.includes('/recordings/')) {
+                try { history.replaceState(null, '', window.location.pathname + window.location.search); } catch (e) {}
+            }
 
-            // Capture URL written by Talk's "Copy link" button without needing readText permission
+            // Capture URL written by Talk's "Copy link" button in the page world
             let capturedUrl = null;
             try {
-                const origWrite = navigator.clipboard.writeText.bind(navigator.clipboard);
-                navigator.clipboard.writeText = (txt) => {
-                    if (typeof txt === 'string' && /^https?:\/\//i.test(txt.trim())) capturedUrl = txt.trim();
-                    return origWrite(txt);
-                };
+                window.addEventListener('kvant_clip_url', (ev) => {
+                    if (ev.detail && /^https?:\/\//i.test(String(ev.detail).trim())) {
+                        capturedUrl = String(ev.detail).trim();
+                    }
+                });
+                const s = document.createElement('script');
+                s.textContent = `(() => { if (!navigator.clipboard || navigator.clipboard.__kvPatched) return; navigator.clipboard.__kvPatched = true; const orig = navigator.clipboard.writeText.bind(navigator.clipboard); navigator.clipboard.writeText = (t) => { try { window.dispatchEvent(new CustomEvent('kvant_clip_url', { detail: String(t || '') })); } catch (e) {} return orig(t); }; })();`;
+                (document.head || document.documentElement).appendChild(s);
+                s.remove();
             } catch (e) {}
 
             const toast = document.createElement('div');
@@ -1070,6 +1155,7 @@
             document.body.appendChild(toast);
 
             const finishGrab = (res) => {
+                try { sessionStorage.removeItem('kvant_grab_req'); } catch (e) {}
                 GM_setValue('kvant_talk_rec_v2', { reqId, ...res });
                 body.textContent = res.ok ? 'Ссылка получена! Возвращаемся…' : (res.error || 'Не удалось получить ссылку');
                 setTimeout(() => { try { window.close(); } catch (e) {} }, 900);
@@ -1090,18 +1176,15 @@
                     return;
                 }
                 if (step === 0) {
-                    // Already on recording page with Access settings?
                     const accessBtn = findElByText('button, a', /access settings|настройки доступа|share|поделиться/i);
                     if (accessBtn) { accessBtn.click(); step = 2; return; }
-                    // Click first recording card link in Recordings list
                     const recLink = document.querySelector('a[href*="/content/artifacts/recordings/"], a[href*="/recordings/"]');
                     if (recLink && recLink.offsetParent !== null) {
                         recLink.click();
                         step = 1;
                         return;
                     }
-                    // Fallback: click card text inside list ("Today" / "Yesterday")
-                    const card = Array.from(document.querySelectorAll('div, article')).find((el) =>
+                    const card = Array.from(document.querySelectorAll('article, [role="button"], div')).find((el) =>
                         el.offsetParent !== null && /\b(today|yesterday|сегодня|вчера)\b/i.test(el.textContent || '') && el.querySelector('img, canvas, [style*="border-radius"]') && el.clientWidth > 180 && el.clientWidth < 460
                     );
                     if (card) { card.click(); step = 1; }
@@ -1109,21 +1192,25 @@
                     const accessBtn = findElByText('button, a', /access settings|настройки доступа|share|поделиться|доступ/i);
                     if (accessBtn) { accessBtn.click(); step = 2; return; }
                 } else if (step === 2) {
-                    // If dropdown option "Anyone / Всем в интернете" is visible, click it
-                    const anyoneOpt = findElByText('[role="option"], [role="menuitem"], li, button, div', /everyone on the internet|share with anyone who has the link|anyone with the link|всем в интернете|по ссылке/i);
-                    const modalOpen = Boolean(findElByText('h1, h2, h3, div', /access settings|настройки доступа/i));
+                    const modalOpen = Boolean(findElByText('h1, h2, h3, [role="dialog"]', /access settings|настройки доступа/i));
                     if (!modalOpen) return;
+                    const anyoneOpt = findElByText('[role="option"], [role="menuitem"], li, button', /everyone on the internet|share with anyone who has the link|anyone with the link|всем в интернете|по ссылке/i);
                     if (anyoneOpt) {
                         const txt = (anyoneOpt.textContent || '').trim();
-                        if (/^share with anyone|^всем в интернете/i.test(txt)) {
+                        if (/share with anyone|всем в интернете/i.test(txt)) {
                             anyoneOpt.click();
+                            step = 2.5;
                             setTimeout(() => {
                                 const subOpt = findElByText('[role="option"], [role="menuitem"], li, button', /anyone|всем в интернете|everyone/i);
                                 if (subOpt && subOpt !== anyoneOpt) subOpt.click();
-                            }, 280);
+                                setTimeout(() => { step = 3; }, 350);
+                            }, 320);
+                            return;
                         }
                     }
                     step = 3;
+                } else if (step === 2.5) {
+                    // waiting for share dropdown selection to finish
                 } else if (step === 3) {
                     const copyBtn = findElByText('button, a', /copy link|скопировать ссылку|копировать ссылку/i);
                     if (copyBtn) {
@@ -1133,13 +1220,10 @@
                             if (!url) {
                                 try { url = (await navigator.clipboard.readText() || '').trim(); } catch (e) {}
                             }
-                            if (!url && window.location.pathname.includes('/recordings/')) {
-                                url = window.location.href;
-                            }
                             clearInterval(iv);
                             if (url && /^https?:\/\//i.test(url)) finishGrab({ ok: true, url });
                             else finishGrab({ ok: false, error: 'Нажали «Copy link» — вставьте ссылку из буфера вручную (Ctrl+V).' });
-                        }, 550);
+                        }, 600);
                         step = 4;
                     }
                 }
