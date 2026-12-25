@@ -160,6 +160,7 @@
     'ticket': 'ph-fill ph-ticket',
     'tickets-stack': 'ph-fill ph-tickets',
     'ticket-plus': 'ph-fill ph-ticket',
+    'external': 'ph-bold ph-arrow-square-out',
     'settings': 'ph-bold ph-gear-six',
     'hex-alert': 'ph-fill ph-warning-octagon',
     'tri-alert': 'ph-fill ph-warning',
@@ -1095,10 +1096,19 @@
   // -------------------------------------------------------------------------
   // Rendering: Header, System Notices, Lessons & Breaks
   // -------------------------------------------------------------------------
+  function getOpenTicketWarningIds() {
+    const out = new Set();
+    for (const t of (store.tickets || [])) {
+      if (t.status === 'open' && t.sourceWarningId) out.add(t.sourceWarningId);
+    }
+    return out;
+  }
+
   function renderHeaderState() {
-    // Counters (exclude ignored warnings)
+    // Counters (exclude ignored warnings & warnings with open tickets)
     const ignored = new Set(store.ignoredWarnings || []);
-    const activeW = pendingWarnings.filter((w) => !ignored.has(w.id));
+    const ticketed = getOpenTicketWarningIds();
+    const activeW = pendingWarnings.filter((w) => !ignored.has(w.id) && !ticketed.has(w.id));
     const urgentCount = activeW.filter((w) => w.level === 'urgent').length;
     const normalCount = activeW.filter((w) => w.level === 'normal').length;
 
@@ -1936,22 +1946,29 @@
   }
 
   function buildTicketsHtml() {
-    purgeOldResolvedTickets();
+    pruneStaleCache(false);
     const list = (store.tickets || []).filter((t) => {
       if (t.status !== ticketFilters.status) return false;
       if (ticketFilters.urgency !== 'all' && t.level !== ticketFilters.urgency) return false;
       return true;
     });
     const ignored = new Set(store.ignoredWarnings || []);
-    const activeWarnCount = pendingWarnings.filter((w) => !ignored.has(w.id)).length;
+    const ticketed = getOpenTicketWarningIds();
+    const activeWarnCount = pendingWarnings.filter((w) => !ignored.has(w.id) && !ticketed.has(w.id)).length;
 
     const cards = list.length
-      ? list.map((t) => `
+      ? list.map((t) => {
+          const dayChip = t.date ? `<span class="meta-chip" style="flex-shrink:0;">${esc(formatRelativeDay(t.date))}</span>` : '';
+          return `
           <button class="ticket-card ${t.level === 'urgent' ? 'urgent' : 'normal'}" onclick="openTicketChat('${esc(t.id)}')">
             <span class="ticket-text">${icon(t.level === 'urgent' ? 'hex-alert' : 'tri-alert')}<span>${esc(t.title)}</span></span>
-            ${t.unread > 0 ? `<span class="ticket-unread">+${t.unread}</span>` : ''}
+            <span style="display:inline-flex;align-items:center;gap:8px;flex-shrink:0;">
+              ${dayChip}
+              ${t.unread > 0 ? `<span class="ticket-unread">+${t.unread}</span>` : ''}
+            </span>
           </button>
-        `).join('')
+        `;
+        }).join('')
       : `<div style="text-align:center;color:var(--ink-muted);padding:26px 0;font-size:15px;">Пока пусто</div>`;
 
     return `
@@ -1970,7 +1987,7 @@
           <option value="urgent" ${ticketFilters.urgency === 'urgent' ? 'selected' : ''}>срочные</option>
         </select>
       </div>
-      ${ticketFilters.status === 'resolved' ? `<div style="font-size:13px;color:var(--ink-soft);opacity:.82;margin-bottom:14px;">Решённые обращения автоматически удаляются из кэша через 30 дней.</div>` : ''}
+      ${ticketFilters.status === 'resolved' ? `<div style="font-size:13px;color:var(--ink-soft);opacity:.82;margin-bottom:14px;">Решённые обращения автоматически удаляются из кэша через 65 дней.</div>` : ''}
       <div class="ticket-list">${cards}</div>
       <div style="display:flex;flex-direction:column;align-items:flex-start;gap:10px;">
         ${activeWarnCount > 0 ? `<button class="pill-btn yellow" onclick="openAttentionModal()">! Требуют внимания (${activeWarnCount})</button>` : ''}
@@ -1985,9 +2002,11 @@
 
   function buildAttentionHtml() {
     const ignored = new Set(store.ignoredWarnings || []);
-    const activeCount = pendingWarnings.filter((w) => !ignored.has(w.id)).length;
-    const rows = pendingWarnings.length
-      ? pendingWarnings.map((w) => {
+    const ticketed = getOpenTicketWarningIds();
+    const visibleWarnings = pendingWarnings.filter((w) => !ticketed.has(w.id));
+    const activeCount = visibleWarnings.filter((w) => !ignored.has(w.id)).length;
+    const rows = visibleWarnings.length
+      ? visibleWarnings.map((w) => {
           const isIgn = ignored.has(w.id);
           if (isIgn) {
             return `
@@ -2146,15 +2165,17 @@
         <div class="chat-time">${esc(m.time)}</div>
       </div>
     `).join('');
+    const dateLabel = t.date ? `${formatRelativeDay(t.date)}${getDayDiffFromToday(t.date) >= 0 && getDayDiffFromToday(t.date) <= 2 ? ` (${formatDayMonth(t.date)})` : ''}` : '';
 
     return `
       <div class="modal-header">
         ${icon('ticket', 'action')}
         <h2 class="modal-title">Обращение</h2>
-        <a href="https://b24-giokjj.bitrix24.ru/" target="_blank" rel="noopener" style="margin-left:auto;color:var(--ink-soft);font-size:13px;">Открыть в Б24 ↗</a>
+        <button class="pill-btn ghost" type="button" style="margin-left:auto;" onclick="openExternal('https://b24-giokjj.bitrix24.ru/', 'tab')">${icon('external')}<span>Открыть в Б24</span></button>
       </div>
-      <div class="ticket-card ${t.level === 'urgent' ? 'urgent' : 'normal'}" style="cursor:default;">
+      <div class="ticket-card ${t.level === 'urgent' ? 'urgent' : 'normal'}" style="cursor:default;flex-wrap:wrap;gap:8px;">
         <span class="ticket-text">${icon(t.level === 'urgent' ? 'hex-alert' : 'tri-alert')}<span>${esc(t.title)}</span></span>
+        ${dateLabel ? `<span class="meta-chip" style="margin-left:auto;flex-shrink:0;">Урок: ${esc(dateLabel)}</span>` : ''}
       </div>
       <div class="chat-thread">${msgs}</div>
       <div class="chat-reply-row">
@@ -2842,13 +2863,18 @@
     },
     changeTicketDraftType: (type) => {
       activeTicketDraft.type = type;
-      activeTicketDraft.text = generateTicketText(type, activeTicketDraft.group, activeTicketDraft.student, activeTicketDraft.extra || {});
+      if (!activeTicketDraft.textManual) {
+        activeTicketDraft.text = generateTicketText(type, activeTicketDraft.group, activeTicketDraft.student, activeTicketDraft.extra || {});
+      }
       refreshTopModal('new-ticket', (p) => { p.innerHTML = buildNewTicketHtml(); });
     },
     toggleTicketTextEdit: () => {
       activeTicketDraft.editing = !activeTicketDraft.editing;
       const ta = document.getElementById('ticket-draft-text');
-      if (ta) { ta.readOnly = !activeTicketDraft.editing; if (activeTicketDraft.editing) ta.focus(); }
+      if (ta) {
+        ta.readOnly = !activeTicketDraft.editing;
+        if (activeTicketDraft.editing) ta.focus();
+      }
     },
     updateTicketDraftField: (field, val) => {
       if (!activeTicketDraft) return;
@@ -2866,9 +2892,16 @@
     },
     submitNewTicket: async () => {
       const d = activeTicketDraft;
+      if (!d) return;
+      // Always read live text directly from textarea so edits are never lost
+      const ta = document.getElementById('ticket-draft-text');
+      const msgText = ((ta ? ta.value : d.text) || '').trim();
+      if (!msgText) { showToast('Введите текст обращения'); return; }
+      d.text = msgText;
+
       const meta = ISSUE_TYPES[d.type] || ISSUE_TYPES.other;
       const title = `${meta.label}${d.student ? ` у ${d.student}` : ''}${d.group ? ` для ${d.group}` : ''}`;
-      const isZero = isZeroLessonText(d.group) || isZeroLessonText(d.text);
+      const isZero = isZeroLessonText(d.group) || isZeroLessonText(msgText);
       const dialogId = isZero ? B24_CHAT_ZERO : B24_CHAT_SUPPORT;
       const nowStr = new Date().toLocaleString('ru-RU', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
       let b24MessageId = null;
@@ -2877,7 +2910,7 @@
         const res = await callBridge('B24_CALL', {
           webhook: store.settings.b24Webhook,
           method: 'im.message.add',
-          params: { DIALOG_ID: dialogId, MESSAGE: d.text }
+          params: { DIALOG_ID: dialogId, MESSAGE: msgText }
         });
         if (!res?.ok) {
           showToast(`Не удалось отправить в Б24 (${res?.error || 'ошибка'}) — сохранено локально`);
@@ -2894,17 +2927,22 @@
         type: d.type,
         level: meta.level,
         status: 'open',
-        date: selectedDate,
+        date: d.date || selectedDate,
         title,
         b24DialogId: store.settings.b24Webhook && b24MessageId ? dialogId : null,
         b24MessageId,
         sourceWarningId: d.sourceWarningId,
         unread: 0,
-        messages: [{ self: true, author: 'Вы', text: d.text, time: nowStr }]
+        messages: [{ self: true, author: 'Вы', text: msgText, time: nowStr }]
       });
       persistStore();
       renderHeaderState();
       popModal();
+      // Refresh any underlying attention / tickets modals so handled warning disappears immediately
+      modalStack.forEach((m) => {
+        if (m.id === 'attention') m.layer.querySelector('.modal-panel').innerHTML = buildAttentionHtml();
+        if (m.id === 'tickets') m.layer.querySelector('.modal-panel').innerHTML = buildTicketsHtml();
+      });
     },
     sendTicketReply: async (id) => {
       const t = store.tickets.find((x) => x.id === id);
