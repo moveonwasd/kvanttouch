@@ -1317,7 +1317,7 @@
 
     const footerActions = [];
     if (canCancel) {
-      footerActions.push(`<button class="pill-btn ghost" onclick="cancelLessonAction('${esc(l.id)}')">Отменить</button>`);
+      footerActions.push(`<button class="pill-btn ghost" onclick="cancelLessonAction('${esc(l.id)}')">${icon('ban')}<span>Отменить</span></button>`);
     }
     if (canConduct) {
       footerActions.push(`<button class="pill-btn white" onclick="conductLessonAction('${esc(l.id)}')">${icon('check')}<span>Провести</span></button>`);
@@ -1328,7 +1328,7 @@
     if (!l.crm && l.erp && l.erp.detail?.selfServiceAllowed !== false) {
       const canCloseNow = l.erp.flag || l.date < getTodayISO() || nowMin >= l.startMin;
       if (canCloseNow) {
-        footerActions.push(`<button class="pill-btn white" onclick="closeErpOnlyLesson('${esc(l.id)}')">Закрыть в ERP</button>`);
+        footerActions.push(`<button class="pill-btn white" onclick="closeErpOnlyLesson('${esc(l.id)}')">${icon('check')}<span>Закрыть в ERP</span></button>`);
       } else {
         footerActions.push(`<button class="pill-btn ghost" disabled title="В ERP можно закрыть только после начала урока по времени">Закрыть в ERP (с ${esc(l.startTime)})</button>`);
       }
@@ -1353,22 +1353,19 @@
       <div class="students-list">${studentsHtml || '<div style="opacity:.7;font-size:14.5px;padding:10px 0;">Список учеников пуст</div>'}</div>
 
       <div class="expanded-footer">
-        <div class="expanded-footer-left">
-          <div style="width:100%">
-            <label class="field-label">Комментарий <span id="lesson-save-ind" class="modal-subtitle-note">Сохранено</span></label>
-            <textarea class="kv-textarea" placeholder="Выпишите здесь все нетривиальные моменты (напр.: «кто-то отключился и не вернулся на урок»)." oninput="updateLessonNote('${esc(l.id)}', this.value)">${esc(draft.note !== undefined && draft.note !== null ? draft.note : (l.crm?.note || ''))}</textarea>
+        <div class="expanded-footer-comment">
+          <label class="field-label">Комментарий <span id="lesson-save-ind" class="modal-subtitle-note">Сохранено</span></label>
+          <textarea class="kv-textarea" placeholder="Выпишите здесь все нетривиальные моменты (напр.: «кто-то отключился и не вернулся на урок»)." oninput="updateLessonNote('${esc(l.id)}', this.value)">${esc(draft.note !== undefined && draft.note !== null ? draft.note : (l.crm?.note || ''))}</textarea>
+        </div>
+        ${l.crm ? `<div class="expanded-footer-row"><button class="pill-btn ${sentAt ? 'ghost' : 'white'}" onclick="sendAbsentList('${esc(l.id)}')">${icon('chat')}<span>${absentBtnText}</span></button></div>` : ''}
+        ${footerActions.length ? `<div class="expanded-footer-actions">${footerActions.join('')}</div>` : ''}
+        ${isActive ? `
+          <div class="expanded-footer-remaining">Осталось ${formatDuration(l.endMin - nowMin)}</div>
+          <div class="step-progress light">
+            <div class="step-progress-track"></div>
+            <div class="step-progress-fill" style="width:${progressPct}%"></div>
           </div>
-          ${l.crm ? `<button class="pill-btn ${sentAt ? 'ghost' : 'white'}" onclick="sendAbsentList('${esc(l.id)}')">${icon('chat')}<span>${absentBtnText}</span></button>` : ''}
-        </div>
-        <div class="expanded-footer-right">
-          <div style="display:flex;gap:10px;flex-wrap:wrap;justify-content:flex-end;">${footerActions.join('')}</div>
-          ${isActive ? `<div style="font-size:15px;">Осталось ${formatDuration(l.endMin - nowMin)}</div>` : ''}
-        </div>
-      </div>
-
-      <div class="step-progress light" style="margin-top:20px;">
-        <div class="step-progress-track"></div>
-        <div class="step-progress-fill" style="width:${progressPct}%"></div>
+        ` : ''}
       </div>
     `;
   }
@@ -1987,16 +1984,31 @@
     cancelLessonAction: (lessonId) => {
       const l = lessons.find((x) => x.id === lessonId);
       if (!l?.crm) return;
+      const willCloseErp = Boolean(l.erp && l.erp.detail?.selfServiceAllowed !== false && !l.erp.endAt);
       openPromptModal({
         title: 'Отмена урока',
-        label: 'Причина отмены (запишется в комментарий CRM)',
+        label: willCloseErp
+          ? 'Причина отмены (запишется в CRM). Урок также закроется в ERP — это необратимо.'
+          : 'Причина отмены (запишется в комментарий CRM)',
         placeholder: 'Например: ученик заболел / перенос по просьбе родителя',
         defaultValue: getDraft(lessonId).note || '',
-        confirmLabel: 'Отменить урок',
+        confirmLabel: willCloseErp ? 'Отменить и закрыть в ERP' : 'Отменить урок',
         onConfirm: async (note) => {
           const res = await callBridge('CRM_CANCEL', { lessonId: l.crm.crmId, note });
           if (!res?.ok) { showToast(`Не удалось отменить в CRM: ${res?.error || 'ошибка'}`); return; }
-          showToast('Урок отменён в CRM');
+          if (willCloseErp) {
+            const erpRes = await callBridge('ERP_FINISH', {
+              scheduleId: l.erp.scheduleId,
+              lessonCommunicationsEnabled: Boolean(l.erp.detail?.lessonCommunicationsEnabled)
+            });
+            if (!erpRes?.ok) {
+              showToast(`В CRM отменено, но ERP не закрылась: ${erpRes?.error || 'ошибка'}`);
+              popModal();
+              fetchToday();
+              return;
+            }
+          }
+          showToast(willCloseErp ? 'Урок отменён в CRM и закрыт в ERP' : 'Урок отменён в CRM');
           popModal();
           fetchToday();
         }
@@ -2011,43 +2023,57 @@
       popModal();
       fetchToday();
     },
-    conductLessonAction: async (lessonId) => {
+    conductLessonAction: (lessonId) => {
       const l = lessons.find((x) => x.id === lessonId);
       if (!l?.crm) return;
-      const draft = getDraft(lessonId);
-      const studentsMap = {};
-      l.students.filter((st) => st.inCrm).forEach((st) => {
-        const sd = getStudentDraft(l, st);
-        studentsMap[st.cid] = {
-          present: sd.present,
-          reasonId: sd.reasonId,
-          studentNote: sd.studentNote
-        };
-      });
-      // Conduct in CRM FIRST so ERP is never closed while CRM stays planned
-      const crmRes = await callBridge('CRM_CONDUCT', {
-        lessonId: l.crm.crmId,
-        data: { note: draft.note, topic: l.title !== 'Неизвестно' ? l.title : '', students: studentsMap }
-      });
-      if (!crmRes?.ok) {
-        showToast(`Не удалось провести в CRM: ${crmRes?.error || 'ошибка'}`);
-        return;
-      }
-      if (l.erp && l.erp.detail?.selfServiceAllowed !== false && !l.erp.endAt) {
-        const erpRes = await callBridge('ERP_FINISH', {
-          scheduleId: l.erp.scheduleId,
-          lessonCommunicationsEnabled: Boolean(l.erp.detail?.lessonCommunicationsEnabled)
+      const willCloseErp = Boolean(l.erp && l.erp.detail?.selfServiceAllowed !== false && !l.erp.endAt);
+      const executeConduct = async () => {
+        const draft = getDraft(lessonId);
+        const studentsMap = {};
+        l.students.filter((st) => st.inCrm).forEach((st) => {
+          const sd = getStudentDraft(l, st);
+          studentsMap[st.cid] = {
+            present: sd.present,
+            reasonId: sd.reasonId,
+            studentNote: sd.studentNote
+          };
         });
-        if (!erpRes?.ok) {
-          showToast(`В CRM проведено, но ERP не закрылась: ${erpRes?.error || 'ошибка'}`);
-          popModal();
-          fetchToday();
+        // Conduct in CRM FIRST so ERP is never closed while CRM stays planned
+        const crmRes = await callBridge('CRM_CONDUCT', {
+          lessonId: l.crm.crmId,
+          data: { note: draft.note, topic: l.title !== 'Неизвестно' ? l.title : '', students: studentsMap }
+        });
+        if (!crmRes?.ok) {
+          showToast(`Не удалось провести в CRM: ${crmRes?.error || 'ошибка'}`);
           return;
         }
+        if (willCloseErp) {
+          const erpRes = await callBridge('ERP_FINISH', {
+            scheduleId: l.erp.scheduleId,
+            lessonCommunicationsEnabled: Boolean(l.erp.detail?.lessonCommunicationsEnabled)
+          });
+          if (!erpRes?.ok) {
+            showToast(`В CRM проведено, но ERP не закрылась: ${erpRes?.error || 'ошибка'}`);
+            popModal();
+            fetchToday();
+            return;
+          }
+        }
+        showToast(willCloseErp ? 'Урок проведён в CRM и закрыт в ERP' : 'Урок проведён');
+        popModal();
+        fetchToday();
+      };
+      if (willCloseErp) {
+        openConfirmModal({
+          title: 'Провести урок?',
+          text: 'Урок проведётся в CRM и закроется в ERP. Закрытие в ERP необратимо.',
+          confirmLabel: 'Провести и закрыть',
+          cancelLabel: 'Отмена',
+          onConfirm: executeConduct
+        });
+        return;
       }
-      showToast('Урок проведён');
-      popModal();
-      fetchToday();
+      executeConduct();
     },
     closeErpOnlyLesson: async (lessonId) => {
       const l = lessons.find((x) => x.id === lessonId);
