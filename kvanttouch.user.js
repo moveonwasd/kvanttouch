@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         ((квантtouch))
 // @namespace    https://moveonwasd.github.io/kvanttouch/
-// @version      2.0.8
+// @version      2.0.9
 // @description  Мост для синхронизации AlfaCRM, ERP Квантастика, Контур.Толк и Битрикс24 в едином интерфейсе ((квантtouch))
 // @author       Kvantastica
 // @updateURL    https://moveonwasd.github.io/kvanttouch/kvanttouch.user.js
@@ -29,7 +29,7 @@
     'use strict';
 
     const host = window.location.hostname;
-    const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info.script) ? GM_info.script.version : '2.0.8';
+    const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info.script) ? GM_info.script.version : '2.0.9';
     const STORE_KEY = 'kvant_touch_store_v2';
 
     const CRM_BASE = 'https://codeclassonline.s20.online';
@@ -131,11 +131,13 @@
         return [];
     }
 
-    function parseBalancedJsonFrom(src, braceStart) {
+    function extractBalancedSlice(src, start) {
+        const openCh = src[start];
+        const closeCh = openCh === '[' ? ']' : '}';
         let depth = 0;
         let inStr = false;
         let escaped = false;
-        for (let i = braceStart; i < src.length; i++) {
+        for (let i = start; i < src.length; i++) {
             const ch = src[i];
             if (inStr) {
                 if (escaped) escaped = false;
@@ -144,14 +146,50 @@
                 continue;
             }
             if (ch === '"') inStr = true;
-            else if (ch === '{') depth++;
-            else if (ch === '}') {
+            else if (ch === openCh) depth++;
+            else if (ch === closeCh) {
                 depth--;
-                if (depth === 0) {
-                    try { return JSON.parse(src.slice(braceStart, i + 1)); }
-                    catch (e) { return null; }
-                }
+                if (depth === 0) return src.slice(start, i + 1);
             }
+        }
+        return null;
+    }
+
+    function parseBalancedJsonFrom(src, braceStart) {
+        const slice = extractBalancedSlice(src, braceStart);
+        if (!slice) return null;
+        try { return JSON.parse(slice); } catch (e) { return null; }
+    }
+
+    function extractPropValue(block, propName) {
+        const re = new RegExp(`(?:^|[,{\\s])${propName}"?\\s*:\\s*`);
+        const m = re.exec(block);
+        if (!m) return undefined;
+        let pos = m.index + m[0].length;
+        while (pos < block.length && /\s/.test(block[pos])) pos++;
+        const ch = block[pos];
+        if (ch === '{' || ch === '[') {
+            const raw = extractBalancedSlice(block, pos);
+            if (!raw) return undefined;
+            try { return JSON.parse(raw); } catch (e) { return undefined; }
+        }
+        if (block.slice(pos, pos + 4) === 'true') return true;
+        if (block.slice(pos, pos + 5) === 'false') return false;
+        if (block.slice(pos, pos + 4) === 'null') return null;
+        const num = block.slice(pos).match(/^-?\d+(?:\.\d+)?/);
+        if (num) return Number(num[0]);
+        return undefined;
+    }
+
+    function parseJsObjectLiteralAppData(block) {
+        const keys = ['schedule', 'course', 'lesson', 'group', 'stages', 'journalPresent', 'journalMarked', 'journalsNot', 'journalNot', 'lessonCommunicationsEnabled', 'documents'];
+        const out = {};
+        for (const k of keys) {
+            const val = extractPropValue(block, k);
+            if (val !== undefined) out[k] = val;
+        }
+        if (out.schedule || out.lesson || out.stages || out.journalPresent || out.journalMarked || out.journalsNot) {
+            return out;
         }
         return null;
     }
@@ -167,7 +205,12 @@
 
             let obj = null;
             if (html[pos] === '{') {
+                // First try strict JSON, then safely parse ERP's unquoted-key JS object literal
                 obj = parseBalancedJsonFrom(html, pos);
+                if (!obj) {
+                    const rawBlock = extractBalancedSlice(html, pos);
+                    if (rawBlock) obj = parseJsObjectLiteralAppData(rawBlock);
+                }
             } else if (html.slice(pos, pos + 11) === 'JSON.parse(') {
                 const quotePos = pos + 11;
                 const q = html[quotePos];
