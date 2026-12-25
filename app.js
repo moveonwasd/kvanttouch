@@ -94,6 +94,7 @@
   // -------------------------------------------------------------------------
   let store = loadBackupStore();
   let bridgeConnected = false;
+  let bridgeChecked = false;
   let installedVersion = null;
   let selectedDate = getTodayISO();
   let isLoading = false;
@@ -965,9 +966,9 @@
     const box = document.getElementById('system-notices');
     const items = [];
 
-    if (!bridgeConnected) {
+    if (bridgeChecked && !bridgeConnected) {
       items.push(`<a class="system-notice" href="kvanttouch.user.js">${icon('hex-alert')}<span>У вас <strong>не установлен скрипт</strong>. <strong>Нажмите здесь</strong>, чтобы установить его и продолжить работу.</span></a>`);
-    } else if (compareSemver(installedVersion || '0.0.0', REQUIRED_SCRIPT_VERSION) < 0) {
+    } else if (bridgeConnected && compareSemver(installedVersion || '0.0.0', REQUIRED_SCRIPT_VERSION) < 0) {
       items.push(`<a class="system-notice" href="kvanttouch.user.js">${icon('hex-alert')}<span>У вас <strong>устарел скрипт</strong> (${esc(installedVersion)} → ${REQUIRED_SCRIPT_VERSION}). <strong>Нажмите здесь</strong>, чтобы установить актуальную версию.</span></a>`);
     }
 
@@ -1017,14 +1018,28 @@
     return `<div class="lesson-badges-col">${badges.join('')}</div>`;
   }
 
+  function renderSkeletons(count = 3) {
+    return Array.from({ length: count }, () => `
+      <div class="lesson-skeleton" aria-hidden="true">
+        <div class="skel-logo"></div>
+        <div class="skel-lines">
+          <div class="skel-bar skel-sm"></div>
+          <div class="skel-bar skel-lg"></div>
+          <div class="skel-bar skel-xs"></div>
+        </div>
+        <div class="skel-action"></div>
+      </div>
+    `).join('');
+  }
+
   function renderLessons() {
     const container = document.getElementById('lessons-container');
-    if (!bridgeConnected || compareSemver(installedVersion || '0.0.0', REQUIRED_SCRIPT_VERSION) < 0) {
-      container.innerHTML = '';
+    if (isLoading || (!bridgeChecked && !bridgeConnected)) {
+      container.innerHTML = renderSkeletons(3);
       return;
     }
-    if (isLoading) {
-      container.innerHTML = `<div class="empty-state">Загрузка расписания…</div>`;
+    if (!bridgeConnected || compareSemver(installedVersion || '0.0.0', REQUIRED_SCRIPT_VERSION) < 0) {
+      container.innerHTML = '';
       return;
     }
     if (!lessons.length) {
@@ -2558,9 +2573,10 @@
 
     let tries = 0;
     const t = setInterval(() => {
-      if (bridgeConnected || tries >= 6) {
+      if (bridgeConnected || tries >= 10) {
         clearInterval(t);
-        if (!bridgeConnected) renderSystemNotices();
+        bridgeChecked = true;
+        if (!bridgeConnected) renderAll();
         return;
       }
       tries++;
