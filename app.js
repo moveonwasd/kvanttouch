@@ -5,7 +5,7 @@
 (() => {
   'use strict';
 
-  const REQUIRED_SCRIPT_VERSION = '2.0.7';
+  const REQUIRED_SCRIPT_VERSION = '2.0.8';
   const LS_BACKUP_KEY = 'kvant_touch_store_v2_backup';
   const THIRTY_DAYS_MS = 30 * 24 * 60 * 60 * 1000;
 
@@ -103,6 +103,8 @@
   let pendingWarnings = [];
   let modalStack = [];
   let reqSeq = 0;
+  let fetchSeq = 0;
+  const pendingActions = new Set();
   const pendingCallbacks = new Map();
   let kkShowMore = false;
   let ticketFilters = { status: 'open', urgency: 'all' };
@@ -871,17 +873,20 @@
 
     result.sort((a, b) => a.startMin - b.startMin);
 
-    // Auto-resolve tickets ONLY for the currently loaded date (never across date switches!)
-    const activeWarnIds = new Set(warningsList.map((w) => w.id));
-    let changed = false;
-    store.tickets.forEach((t) => {
-      if (t.status === 'open' && t.sourceWarningId && t.date === dateStr && !activeWarnIds.has(t.sourceWarningId)) {
-        t.status = 'resolved';
-        t.resolvedAt = Date.now();
-        changed = true;
-      }
-    });
-    if (changed) persistStore();
+    // Auto-resolve tickets ONLY when BOTH CRM and ERP responded cleanly for dateStr
+    const bothSystemsOk = Boolean(payload.crm?.ok && (payload.erpStudy?.ok || payload.erpArchive?.ok));
+    if (bothSystemsOk) {
+      const activeWarnIds = new Set(warningsList.map((w) => w.id));
+      let changed = false;
+      store.tickets.forEach((t) => {
+        if (t.status === 'open' && t.sourceWarningId && t.date === dateStr && !activeWarnIds.has(t.sourceWarningId)) {
+          t.status = 'resolved';
+          t.resolvedAt = Date.now();
+          changed = true;
+        }
+      });
+      if (changed) persistStore();
+    }
 
     // Mark active lesson & next upcoming lesson
     if (isViewingToday) {
@@ -969,9 +974,13 @@
     if (lastPayload) {
       if (lastPayload.crm?.authRequired) {
         items.push(`<a class="system-notice" href="https://codeclassonline.s20.online/teacher/1/calendar/index" target="_blank" rel="noopener">${icon('hex-alert')}<span>Не выполнен вход в <strong>AlfaCRM</strong>. <strong>Нажмите здесь</strong>, чтобы войти.</span></a>`);
+      } else if (lastPayload.crm && !lastPayload.crm.ok) {
+        items.push(`<div class="system-notice">${icon('hex-alert')}<span><strong>AlfaCRM</strong> временно недоступна (${esc(lastPayload.crm.error || 'ошибка сети')}). Предупреждения расхождений временно скрыты.</span></div>`);
       }
       if (lastPayload.erpStudy?.authRequired || lastPayload.erpArchive?.authRequired) {
         items.push(`<a class="system-notice" href="https://erp.kvantastica.ru/admin/teacher-study" target="_blank" rel="noopener">${icon('hex-alert')}<span>Не выполнен вход в <strong>ERP</strong>. <strong>Нажмите здесь</strong>, чтобы войти.</span></a>`);
+      } else if (lastPayload.erpStudy && !lastPayload.erpStudy.ok && lastPayload.erpArchive && !lastPayload.erpArchive.ok) {
+        items.push(`<div class="system-notice">${icon('hex-alert')}<span><strong>ERP</strong> временно недоступна (${esc(lastPayload.erpStudy.error || 'ошибка сети')}). Предупреждения расхождений временно скрыты.</span></div>`);
       }
       if (!store.settings.talkUrl) {
         items.push(`<button class="system-notice" onclick="openSettingsModal()">${icon('hex-alert')}<span>Не указана ссылка на <strong>Контур.Толк</strong>. <strong>Нажмите здесь</strong>, чтобы добавить в настройках.</span></button>`);
@@ -1291,7 +1300,10 @@
     const l = lessons.find((x) => x.id === lessonId);
     if (!l) return;
     const ind = document.getElementById('lesson-save-ind');
-    if (ind) ind.textContent = 'Синхронизация…';
+    if (ind) {
+      ind.textContent = 'Синхронизация…';
+      ind.classList.add('visible');
+    }
 
     const res = await callBridge('FETCH_LESSON_LIVE', {
       crmId: l.crm?.crmId || null,
@@ -1299,7 +1311,10 @@
       scheduleId: l.erp?.scheduleId || null
     });
     if (!res?.ok) {
-      if (ind) ind.textContent = 'Сохранено';
+      if (ind) {
+        ind.textContent = 'Сохранено';
+        ind.classList.remove('visible');
+      }
       return;
     }
 
@@ -1389,11 +1404,15 @@
         ? `<span class="warn-badge normal static">${icon('tri-alert')}<span>Нет в ERP</span></span>`
         : (!st.inCrm ? `<span class="warn-badge normal static">${icon('tri-alert')}<span>Нет в CRM</span></span>` : '');
 
+      const kkDraft = calcKkTotal(sd.kkForm);
       const kkInactive = !st.inErp || !st.connectedInErp;
+      const kkTitle = kkInactive
+        ? (!st.inErp ? 'Недоступно: ученик не найден в ERP' : 'Недоступно: ученик ещё не подключился в ERP')
+        : `Всего: ${st.coinsTotal ?? 0} КК${kkDraft > 0 ? ' (есть несохранённый черновик)' : ''}`;
       const reasonDisabled = !st.inCrm || sd.present || st.paused;
 
       return `
-        <div class="student-row">
+        <div class="student-row ${st.paused ? 'disabled-all' : ''}">
           <div class="student-identity">
             ${icon('user')}
             <span>${esc(st.name)}</span>
@@ -1403,19 +1422,20 @@
             ${streakChip}
           </div>
 
-          <div class="kk-control ${kkInactive ? 'inactive' : ''}">
+          <div class="kk-control ${kkInactive ? 'inactive' : ''}" title="${esc(kkTitle)}">
             <button class="kk-round" ${kkInactive ? 'disabled' : ''} onclick="quickAdjustKk('${esc(l.id)}','${esc(st.cid)}',-1)" aria-label="Убавить кодкоин">−</button>
-            <button class="kk-value" ${kkInactive ? 'disabled' : ''} onclick="openKkModal('${esc(l.id)}','${esc(st.cid)}')" title="Всего: ${st.coinsTotal ?? 0} КК">${kkSum} кодкоин.</button>
+            <button class="kk-value" ${kkInactive ? 'disabled' : ''} onclick="openKkModal('${esc(l.id)}','${esc(st.cid)}')" title="${esc(kkTitle)}">${kkSum}${kkDraft > 0 ? '*' : ''} кодкоин.</button>
             <button class="kk-round" ${kkInactive ? 'disabled' : ''} onclick="quickAdjustKk('${esc(l.id)}','${esc(st.cid)}',1)" aria-label="Добавить кодкоин">+</button>
           </div>
 
           ${st.inCrm ? `
-            <select class="reason-select ${sd.reasonId === '1' && !sd.present ? 'highlight' : ''}" ${reasonDisabled ? 'disabled' : ''} onchange="updateStudentReason('${esc(l.id)}','${esc(st.cid)}',this.value)">
+            ${sd.present ? `<div></div>` : `
+            <select class="reason-select ${sd.reasonId === '1' ? 'highlight' : ''}" ${reasonDisabled ? 'disabled' : ''} onchange="updateStudentReason('${esc(l.id)}','${esc(st.cid)}',this.value)">
               ${st.paused ? `<option value="${esc(sd.reasonId)}" selected>Заморозка</option>` : `
                 <option value="2" ${sd.reasonId === '2' ? 'selected' : ''}>Причина неизвестна</option>
                 <option value="1" ${sd.reasonId === '1' ? 'selected' : ''}>Причина известна</option>
               `}
-            </select>
+            </select>`}
             <button class="note-btn ${sd.studentNote ? 'filled' : ''}" title="Примечание об ученике" aria-label="Примечание об ученике" onclick="openStudentNoteModal('${esc(l.id)}','${esc(st.cid)}')">
               ${icon('comment', 'action')}
             </button>
@@ -1437,11 +1457,13 @@
     }
     if (canConduct) {
       footerActions.push(`<button class="pill-btn white" onclick="conductLessonAction('${esc(l.id)}')">${icon('check')}<span>Провести</span></button>`);
+    } else if (l.crm && l.status === '1') {
+      footerActions.push(`<button class="pill-btn ghost" disabled title="Провести урок можно во время урока или после его окончания">Провести (с ${esc(l.startTime)})</button>`);
     }
     if (canReturn) {
       footerActions.push(`<button class="pill-btn ghost" onclick="returnLessonAction('${esc(l.id)}')">Вернуть в план</button>`);
     }
-    if (!l.crm && l.erp && l.erp.detail?.selfServiceAllowed !== false) {
+    if (!l.crm && l.erp && l.erp.lifecycleState !== 'completed' && !l.erp.endAt && l.erp.detail?.selfServiceAllowed !== false) {
       const canCloseNow = l.erp.flag || l.date < getTodayISO() || nowMin >= l.startMin;
       if (canCloseNow) {
         footerActions.push(`<button class="pill-btn white" onclick="closeErpOnlyLesson('${esc(l.id)}')">${icon('check')}<span>Закрыть в ERP</span></button>`);
@@ -1883,10 +1905,13 @@
 
   function fetchToday() {
     if (!bridgeConnected) { renderAll(); return; }
+    const mySeq = ++fetchSeq;
+    const reqDate = selectedDate;
     isLoading = true;
     lastLoadError = null;
     renderLessons();
-    callBridge('FETCH_TODAY', { date: selectedDate, horizonDays: store.settings.warnHorizonDays }, 35000).then((res) => {
+    callBridge('FETCH_TODAY', { date: reqDate, horizonDays: store.settings.warnHorizonDays }, 45000).then((res) => {
+      if (mySeq !== fetchSeq || reqDate !== selectedDate) return;
       isLoading = false;
       if (!res || res.ok === false) {
         lastLoadError = res?.error || 'Не удалось загрузить расписание';
@@ -2042,6 +2067,10 @@
       const st = l?.students.find((s) => s.cid === cid);
       if (!l || !st) return;
       if (checked && st.paused) {
+        // Never silently mark a frozen student present — CRM will reject it
+        getStudentDraft(l, st).present = false;
+        persistStore();
+        rerenderExpandedLesson(lessonId);
         openConfirmModal({
           title: 'Ученик на заморозке',
           text: 'У ученика стоит заморозка — в CRM его нельзя провести. Создать обращение админам?',
@@ -2049,6 +2078,7 @@
           cancelLabel: 'Не нужно',
           onConfirm: () => openNewTicketModal({ type: 'frozen_came', group: l.entityName, student: st.name })
         });
+        return;
       }
       getStudentDraft(l, st).present = checked;
       persistStore();
@@ -2103,91 +2133,129 @@
     },
     cancelLessonAction: (lessonId) => {
       const l = lessons.find((x) => x.id === lessonId);
-      if (!l?.crm) return;
-      const willCloseErp = Boolean(l.erp && l.erp.detail?.selfServiceAllowed !== false && !l.erp.endAt);
+      if (!l?.crm || pendingActions.has(`cancel-${lessonId}`)) return;
+      const now = new Date();
+      const nowMin = now.getHours() * 60 + now.getMinutes();
+      const erpCanClose = Boolean(l.erp && l.erp.lifecycleState !== 'completed' && !l.erp.endAt && l.erp.detail?.selfServiceAllowed !== false);
+      const willCloseErp = erpCanClose && (Boolean(l.erp.flag) || l.date < getTodayISO() || nowMin >= l.startMin);
+      const presentCount = l.students.filter((st) => st.inCrm && getStudentDraft(l, st).present).length;
+      const extraWarn = presentCount > 0 ? ` Внимание: отмечено присутствующих: ${presentCount}.` : '';
       openPromptModal({
         title: 'Отмена урока',
-        label: willCloseErp
+        label: (willCloseErp
           ? 'Причина отмены (запишется в CRM). Урок также закроется в ERP — это необратимо.'
-          : 'Причина отмены (запишется в комментарий CRM)',
+          : 'Причина отмены (запишется в комментарий CRM).') + extraWarn,
         placeholder: 'Например: ученик заболел / перенос по просьбе родителя',
-        defaultValue: getDraft(lessonId).note || '',
+        defaultValue: '',
         confirmLabel: willCloseErp ? 'Отменить и закрыть в ERP' : 'Отменить урок',
         onConfirm: async (note) => {
-          const res = await callBridge('CRM_CANCEL', { lessonId: l.crm.crmId, note });
-          if (!res?.ok) { showToast(`Не удалось отменить в CRM: ${res?.error || 'ошибка'}`); return; }
+          pendingActions.add(`cancel-${lessonId}`);
+          try {
+            const res = await callBridge('CRM_CANCEL', { lessonId: l.crm.crmId, note });
+            if (!res?.ok) { showToast(`Не удалось отменить в CRM: ${res?.error || 'ошибка'}`); return; }
+            if (willCloseErp) {
+              const erpRes = await callBridge('ERP_FINISH', {
+                scheduleId: l.erp.scheduleId,
+                lessonCommunicationsEnabled: Boolean(l.erp.detail?.lessonCommunicationsEnabled)
+              });
+              if (!erpRes?.ok) {
+                showToast(`В CRM отменено, но ERP не закрылась: ${erpRes?.error || 'ошибка'}`);
+                popModal();
+                fetchToday();
+                return;
+              }
+            }
+            showToast(willCloseErp ? 'Урок отменён в CRM и закрыт в ERP' : 'Урок отменён в CRM');
+            popModal();
+            fetchToday();
+          } finally {
+            pendingActions.delete(`cancel-${lessonId}`);
+          }
+        }
+      });
+    },
+    returnLessonAction: async (lessonId) => {
+      const l = lessons.find((x) => x.id === lessonId);
+      if (!l?.crm || pendingActions.has(`return-${lessonId}`)) return;
+      const doReturn = async () => {
+        pendingActions.add(`return-${lessonId}`);
+        try {
+          const res = await callBridge('CRM_RETURN', { lessonId: l.crm.crmId, status: l.status });
+          if (!res?.ok) { showToast(`Не удалось вернуть урок: ${res?.error || 'ошибка'}`); return; }
+          showToast('Урок возвращён в план');
+          popModal();
+          fetchToday();
+        } finally {
+          pendingActions.delete(`return-${lessonId}`);
+        }
+      };
+      if (l.erp && (l.erp.lifecycleState === 'completed' || l.erp.endAt)) {
+        openConfirmModal({
+          title: 'Вернуть урок в план?',
+          text: 'В CRM урок вернётся в план, но в ERP он уже закрыт навсегда — вернуть его там нельзя.',
+          confirmLabel: 'Вернуть в CRM',
+          cancelLabel: 'Отмена',
+          onConfirm: doReturn
+        });
+        return;
+      }
+      doReturn();
+    },
+    conductLessonAction: (lessonId) => {
+      const l = lessons.find((x) => x.id === lessonId);
+      if (!l?.crm || pendingActions.has(`conduct-${lessonId}`)) return;
+      const willCloseErp = Boolean(l.erp && l.erp.lifecycleState !== 'completed' && !l.erp.endAt && l.erp.detail?.selfServiceAllowed !== false);
+      const presentCount = l.students.filter((st) => st.inCrm && getStudentDraft(l, st).present).length;
+      const executeConduct = async () => {
+        if (pendingActions.has(`conduct-${lessonId}`)) return;
+        pendingActions.add(`conduct-${lessonId}`);
+        try {
+          const draft = getDraft(lessonId);
+          const studentsMap = {};
+          l.students.filter((st) => st.inCrm).forEach((st) => {
+            const sd = getStudentDraft(l, st);
+            studentsMap[st.cid] = {
+              present: sd.present,
+              reasonId: sd.reasonId,
+              studentNote: sd.studentNote
+            };
+          });
+          // Conduct in CRM FIRST so ERP is never closed while CRM stays planned
+          const crmRes = await callBridge('CRM_CONDUCT', {
+            lessonId: l.crm.crmId,
+            data: { note: draft.note, topic: l.title !== 'Неизвестно' ? l.title : '', students: studentsMap }
+          });
+          if (!crmRes?.ok) {
+            showToast(`Не удалось провести в CRM: ${crmRes?.error || 'ошибка'}`);
+            return;
+          }
           if (willCloseErp) {
             const erpRes = await callBridge('ERP_FINISH', {
               scheduleId: l.erp.scheduleId,
               lessonCommunicationsEnabled: Boolean(l.erp.detail?.lessonCommunicationsEnabled)
             });
             if (!erpRes?.ok) {
-              showToast(`В CRM отменено, но ERP не закрылась: ${erpRes?.error || 'ошибка'}`);
+              showToast(`В CRM проведено, но ERP не закрылась: ${erpRes?.error || 'ошибка'}`);
               popModal();
               fetchToday();
               return;
             }
           }
-          showToast(willCloseErp ? 'Урок отменён в CRM и закрыт в ERP' : 'Урок отменён в CRM');
+          showToast(willCloseErp ? 'Урок проведён в CRM и закрыт в ERP' : 'Урок проведён');
           popModal();
           fetchToday();
+        } finally {
+          pendingActions.delete(`conduct-${lessonId}`);
         }
-      });
-    },
-    returnLessonAction: async (lessonId) => {
-      const l = lessons.find((x) => x.id === lessonId);
-      if (!l?.crm) return;
-      const res = await callBridge('CRM_RETURN', { lessonId: l.crm.crmId, status: l.status });
-      if (!res?.ok) { showToast(`Не удалось вернуть урок: ${res?.error || 'ошибка'}`); return; }
-      showToast('Урок возвращён в план');
-      popModal();
-      fetchToday();
-    },
-    conductLessonAction: (lessonId) => {
-      const l = lessons.find((x) => x.id === lessonId);
-      if (!l?.crm) return;
-      const willCloseErp = Boolean(l.erp && l.erp.detail?.selfServiceAllowed !== false && !l.erp.endAt);
-      const executeConduct = async () => {
-        const draft = getDraft(lessonId);
-        const studentsMap = {};
-        l.students.filter((st) => st.inCrm).forEach((st) => {
-          const sd = getStudentDraft(l, st);
-          studentsMap[st.cid] = {
-            present: sd.present,
-            reasonId: sd.reasonId,
-            studentNote: sd.studentNote
-          };
-        });
-        // Conduct in CRM FIRST so ERP is never closed while CRM stays planned
-        const crmRes = await callBridge('CRM_CONDUCT', {
-          lessonId: l.crm.crmId,
-          data: { note: draft.note, topic: l.title !== 'Неизвестно' ? l.title : '', students: studentsMap }
-        });
-        if (!crmRes?.ok) {
-          showToast(`Не удалось провести в CRM: ${crmRes?.error || 'ошибка'}`);
-          return;
-        }
-        if (willCloseErp) {
-          const erpRes = await callBridge('ERP_FINISH', {
-            scheduleId: l.erp.scheduleId,
-            lessonCommunicationsEnabled: Boolean(l.erp.detail?.lessonCommunicationsEnabled)
-          });
-          if (!erpRes?.ok) {
-            showToast(`В CRM проведено, но ERP не закрылась: ${erpRes?.error || 'ошибка'}`);
-            popModal();
-            fetchToday();
-            return;
-          }
-        }
-        showToast(willCloseErp ? 'Урок проведён в CRM и закрыт в ERP' : 'Урок проведён');
-        popModal();
-        fetchToday();
       };
-      if (willCloseErp) {
+      if (willCloseErp || presentCount === 0) {
+        const parts = [];
+        if (presentCount === 0) parts.push('Никто не отмечен присутствующим.');
+        if (willCloseErp) parts.push('Урок проведётся в CRM и закроется в ERP (необратимо).');
         openConfirmModal({
           title: 'Провести урок?',
-          text: 'Урок проведётся в CRM и закроется в ERP. Закрытие в ERP необратимо.',
-          confirmLabel: 'Провести и закрыть',
+          text: parts.join(' '),
+          confirmLabel: willCloseErp ? 'Провести и закрыть' : 'Провести всё равно',
           cancelLabel: 'Отмена',
           onConfirm: executeConduct
         });
@@ -2195,17 +2263,30 @@
       }
       executeConduct();
     },
-    closeErpOnlyLesson: async (lessonId) => {
+    closeErpOnlyLesson: (lessonId) => {
       const l = lessons.find((x) => x.id === lessonId);
-      if (!l?.erp) return;
-      const res = await callBridge('ERP_FINISH', {
-        scheduleId: l.erp.scheduleId,
-        lessonCommunicationsEnabled: Boolean(l.erp.detail?.lessonCommunicationsEnabled)
+      if (!l?.erp || pendingActions.has(`erpclose-${lessonId}`)) return;
+      openConfirmModal({
+        title: 'Закрыть урок в ERP?',
+        text: 'Закрытие урока в ERP необратимо — вернуть его в план будет невозможно.',
+        confirmLabel: 'Закрыть в ERP',
+        cancelLabel: 'Отмена',
+        onConfirm: async () => {
+          pendingActions.add(`erpclose-${lessonId}`);
+          try {
+            const res = await callBridge('ERP_FINISH', {
+              scheduleId: l.erp.scheduleId,
+              lessonCommunicationsEnabled: Boolean(l.erp.detail?.lessonCommunicationsEnabled)
+            });
+            if (!res?.ok) { showToast(`Не удалось закрыть в ERP: ${res?.error || 'ошибка'}`); return; }
+            showToast('Урок закрыт в ERP');
+            popModal();
+            fetchToday();
+          } finally {
+            pendingActions.delete(`erpclose-${lessonId}`);
+          }
+        }
       });
-      if (!res?.ok) { showToast(`Не удалось закрыть в ERP: ${res?.error || 'ошибка'}`); return; }
-      showToast('Урок закрыт в ERP');
-      popModal();
-      fetchToday();
     },
     setTicketFilter: (k, v) => {
       ticketFilters[k] = v;
@@ -2362,13 +2443,16 @@
       if (!l.erp.flag || !l.erp.detail?.hasMaterials) continue;
       if (nowMin < l.startMin - 5 || nowMin > l.endMin) continue;
 
-      autoStartAttempted.add(sid);
       const res = await callBridge('ERP_START', { scheduleId: sid });
       if (res?.ok) {
+        autoStartAttempted.add(sid);
         l.erp.startAt = new Date().toISOString();
         showToast(`Урок ${l.entityName} начат в ERP`);
+      } else if (res?.status === 400 || res?.status === 422) {
+        autoStartAttempted.add(sid);
+        console.warn('[kvanttouch] Auto-start ERP rejected permanently for', sid, res);
       } else {
-        console.warn('[kvanttouch] Auto-start ERP failed for', sid, res);
+        console.warn('[kvanttouch] Auto-start ERP transient failure for', sid, res);
       }
     }
   }
@@ -2399,8 +2483,8 @@
         const l = lessons.find((x) => x.id === lid);
         if (!l || l.viewMode !== 'active') return;
         const nowMin = now.getHours() * 60 + now.getMinutes();
-        const timerEl = m.layer.querySelector('.expanded-footer-right > div:last-child');
-        if (timerEl && timerEl.textContent.includes('Осталось')) {
+        const timerEl = m.layer.querySelector('.expanded-footer-remaining');
+        if (timerEl) {
           timerEl.textContent = `Осталось ${formatDuration(l.endMin - nowMin)}`;
         }
         const barEl = m.layer.querySelector('.step-progress-fill');
