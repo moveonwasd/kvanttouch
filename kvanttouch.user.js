@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         ((квантtouch))
 // @namespace    https://moveonwasd.github.io/kvanttouch/
-// @version      2.0.10
+// @version      2.0.11
 // @description  Мост для синхронизации AlfaCRM, ERP Квантастика, Контур.Толк и Битрикс24 в едином интерфейсе ((квантtouch))
 // @author       Kvantastica
 // @updateURL    https://moveonwasd.github.io/kvanttouch/kvanttouch.user.js
@@ -29,7 +29,7 @@
     'use strict';
 
     const host = window.location.hostname;
-    const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info.script) ? GM_info.script.version : '2.0.10';
+    const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info.script) ? GM_info.script.version : '2.0.11';
     const STORE_KEY = 'kvant_touch_store_v2';
 
     const CRM_BASE = 'https://codeclassonline.s20.online';
@@ -1017,11 +1017,11 @@
             try { navigator.clipboard.writeText(recordName); } catch (e) {}
         }
 
-        // Subtle dark-violet status pill in the bottom corner
+        // Subtle dark-violet status pill in the top-right corner (never blocks the Join button!)
         const pill = document.createElement('div');
-        pill.style.cssText = 'position:fixed;bottom:20px;left:50%;transform:translateX(-50%);z-index:999999;background:#21003F;color:#FFFFFF;border:2px solid #E2FA00;border-radius:999px;padding:10px 20px;font-family:system-ui,sans-serif;font-size:14px;box-shadow:0 12px 32px rgba(0,0,0,.45);display:flex;align-items:center;gap:12px;';
+        pill.style.cssText = 'position:fixed;top:56px;right:16px;z-index:999999;background:#21003F;color:#FFFFFF;border:2px solid #E2FA00;border-radius:999px;padding:8px 16px;font-family:system-ui,sans-serif;font-size:13px;box-shadow:0 12px 32px rgba(0,0,0,.45);display:flex;align-items:center;gap:10px;max-width:420px;';
         const statusSpan = document.createElement('span');
-        statusSpan.textContent = recordName ? `((квантtouch)): запуск записи «${recordName}»…` : '((квантtouch)): запуск записи…';
+        statusSpan.textContent = recordName ? `((квантtouch)): «${recordName}»…` : '((квантtouch)): запуск записи…';
         pill.appendChild(statusSpan);
         document.body.appendChild(pill);
 
@@ -1039,39 +1039,41 @@
             return re.test(txt);
         });
 
-        let step = 0; // 0=join browser, 1=open rec menu, 2=fill name & confirm, 3=handoff to app
+        let step = 0; // 0=join browser/meeting, 1=open rec menu, 2=fill name & confirm, 3=handoff to app
         let tries = 0;
         const timer = setInterval(() => {
             tries++;
-            if (tries > 40) {
+            if (tries > 50) {
                 clearInterval(timer);
                 statusSpan.textContent = recordName
-                    ? `Название скопировано: «${recordName}» — запустите запись вручную.`
+                    ? `Скопировано: «${recordName}» — запустите запись вручную.`
                     : 'Не удалось автоматически запустить запись.';
                 return;
             }
 
             if (step === 0) {
-                const browserBtn = findBtnByText(/продолжить в браузере|войти в браузере|открыть в браузере/i);
+                const browserBtn = findBtnByText(/продолжить в браузере|войти в браузере|открыть в браузере|continue in browser|open in browser/i);
                 if (browserBtn) { browserBtn.click(); return; }
-                const recBtn = findBtnByText(/запись|начать запись/i);
+                const joinBtn = findBtnByText(/^присоединиться$|^войти$|^join$|^join meeting$|^join the meeting$|^enter meeting$/i);
+                if (joinBtn) { joinBtn.click(); return; }
+                const recBtn = findBtnByText(/запись|начать запись|^record$|start recording/i);
                 if (recBtn) { step = 1; recBtn.click(); return; }
             } else if (step === 1) {
-                const input = document.querySelector('input[type="text"], input[placeholder*="назван" i], input[placeholder*="запис" i]');
+                const input = document.querySelector('input[type="text"], input[placeholder*="назван" i], input[placeholder*="запис" i], input[placeholder*="name" i], input[placeholder*="title" i], input[placeholder*="record" i]');
                 if (input && input.offsetParent !== null) {
                     if (recordName) setNativeValue(input, recordName);
                     step = 2;
                     return;
                 }
-                const startSubBtn = findBtnByText(/начать запись|запустить запись|старт/i);
+                const startSubBtn = findBtnByText(/начать запись|запустить запись|старт|start recording|^record$/i);
                 if (startSubBtn) { startSubBtn.click(); step = 2; }
             } else if (step === 2) {
-                const confirmBtn = findBtnByText(/^начать$|^начать запись$|^старт$|^записать$/i);
+                const confirmBtn = findBtnByText(/^начать$|^начать запись$|^старт$|^записать$|^start$|^start recording$|^record$/i);
                 if (confirmBtn) confirmBtn.click();
-                statusSpan.textContent = 'Запись запускается — открываем Контур.Толк на ПК…';
+                statusSpan.textContent = 'Запись запущена — открываем Контур.Толк на ПК…';
                 step = 3;
                 setTimeout(() => {
-                    const appBtn = findBtnByText(/открыть в приложении|в приложении/i);
+                    const appBtn = findBtnByText(/открыть в приложении|в приложении|open in app|desktop app/i);
                     if (appBtn) {
                         appBtn.click();
                     } else {
