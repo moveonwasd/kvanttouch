@@ -10,7 +10,10 @@
   const B24_CHAT_ZERO = 'chat2916055';    // Поддержка: новые клиенты + нулевые уроки
   const isZeroLessonText = (s) => /нулев/i.test(String(s || ''));
   const LS_BACKUP_KEY = 'kvant_touch_store_v2_backup';
-  const THIRTY_DAYS_MS = 30 * 24 * 60 * 60 * 1000;
+  const CACHE_RETENTION_MS = 65 * 24 * 60 * 60 * 1000;   // ~2+ months unused
+  const EMPTY_DRAFT_TTL_MS = 7 * 24 * 60 * 60 * 1000;    // empty untouched drafts
+  const STREAK_RETENTION_MS = 400 * 24 * 60 * 60 * 1000; // >1 year inactive
+  const PRUNE_INTERVAL_MS = 24 * 60 * 60 * 1000;         // run at most once/day
 
   const BUILTIN_LINKS = [
     { id: 'erp', title: 'ERP', url: 'https://erp.kvantastica.ru/admin/teacher-study', icon: 'list', builtin: true },
@@ -85,9 +88,12 @@
       customLinks: [],
       tickets: [],
       ignoredWarnings: [],
-      drafts: {},       // lessonId -> { note, students: { [cid]: { present, reasonId, studentNote, kkForm } } }
+      ignoredMeta: {},  // warningId -> timestamp
+      drafts: {},       // lessonId -> { note, updatedAt, students: { [cid]: { present, reasonId, studentNote, kkForm } } }
       streaks: {},      // studentName/id -> number
-      absentSent: {}    // lessonId -> timestamp
+      streakMeta: {},   // studentName/id -> lastSeen timestamp
+      absentSent: {},   // lessonId -> timestamp
+      cacheMeta: { lastPrunedAt: 0 }
     };
   }
 
@@ -283,9 +289,139 @@
     return out;
   }
 
+  function isDraftEmpty(d) {
+    if (!d || typeof d !== 'object') return true;
+    if ((d.note && d.note.trim()) || (d.videoUrl && d.videoUrl.trim()) || (d.topicOverride && d.topicOverride.trim())) return false;
+    const students = d.students || {};
+    for (const cid of Object.keys(students)) {
+      const sd = students[cid];
+      if (!sd) continue;
+      if (sd.presentTouched) return false;
+      if (sd.studentNote && sd.studentNote.trim()) return false;
+      if (sd.kkForm && (sd.kkForm.homeWork1 || sd.kkForm.homeWork2 || sd.kkForm.homeWork3 || Object.values(sd.kkForm.counters || {}).some(Boolean))) return false;
+    }
+    return true;
+  }
+
+  function touchDraft(lessonId) {
+    const d = getDraft(lessonId);
+    d.updatedAt = Date.now();
+    return d;
+  }
+
+  function pruneStaleCache(force = false) {
+    const now = Date.now();
+    store.cacheMeta = store.cacheMeta || { lastPrunedAt: 0 };
+    if (!force && store.cacheMeta.lastPrunedAt && (now - store.cacheMeta.lastPrunedAt) < PRUNE_INTERVAL_MS) {
+      return false;
+    }
+
+    let changed = false;
+    const activeLessonIds = new Set(lessons.map((l) => l.id));
+
+    // 1. Resolved tickets: keep open forever, purge resolved after ~2+ months
+    const prevTicketsLen = (store.tickets || []).length;
+    store.tickets = (store.tickets || []).filter((t) => {
+      if (t.status !== 'resolved' || !t.resolvedAt) return true;
+      return (now - t.resolvedAt) < CACHE_RETENTION_MS;
+    });
+    if (store.tickets.length !== prevTicketsLen) changed = true;
+
+    // 2. Lesson drafts: keep active lessons & anything used within ~2+ months.
+    //    Legacy drafts without updatedAt get stamped once instead of being deleted.
+    store.drafts = store.drafts || {};
+    for (const [lid, d] of Object.entries(store.drafts)) {
+      if (!d || typeof d !== 'object') {
+        delete store.drafts[lid];
+        changed = true;
+        continue;
+      }
+      if (!d.updatedAt) {
+        d.updatedAt = now;
+        changed = true;
+        continue;
+      }
+      if (activeLessonIds.has(lid)) continue;
+      const age = now - d.updatedAt;
+      if (isDraftEmpty(d) && age > EMPTY_DRAFT_TTL_MS) {
+        delete store.drafts[lid];
+        changed = true;
+      } else if (age > CACHE_RETENTION_MS) {
+        delete store.drafts[lid];
+        changed = true;
+      }
+    }
+
+    // 3. Sent absent-list timestamps: purge after ~2+ months
+    store.absentSent = store.absentSent || {};
+    for (const [lid, ts] of Object.entries(store.absentSent)) {
+      if (!ts || (now - ts) > CACHE_RETENTION_MS) {
+        delete store.absentSent[lid];
+        changed = true;
+      }
+    }
+
+    // 4. Ignored warnings: stamp legacy entries once, purge after ~2+ months unused
+    store.ignoredMeta = store.ignoredMeta || {};
+    const keptIgnored = [];
+    const seenIgnored = new Set();
+    for (const wid of (store.ignoredWarnings || [])) {
+      if (seenIgnored.has(wid)) { changed = true; continue; }
+      seenIgnored.add(wid);
+      const ts = store.ignoredMeta[wid];
+      if (!ts) {
+        store.ignoredMeta[wid] = now;
+        keptIgnored.push(wid);
+        changed = true;
+      } else if ((now - ts) <= CACHE_RETENTION_MS) {
+        keptIgnored.push(wid);
+      } else {
+        delete store.ignoredMeta[wid];
+        changed = true;
+      }
+    }
+    store.ignoredWarnings = keptIgnored;
+    for (const wid of Object.keys(store.ignoredMeta)) {
+      if (!seenIgnored.has(wid)) {
+        delete store.ignoredMeta[wid];
+        changed = true;
+      }
+    }
+
+    // 5. Streaks: preserve active students long-term (>1 year inactive only)
+    store.streaks = store.streaks || {};
+    store.streakMeta = store.streakMeta || {};
+    for (const sid of Object.keys(store.streaks)) {
+      const ts = store.streakMeta[sid];
+      if (!ts) {
+        store.streakMeta[sid] = now;
+        changed = true;
+      } else if ((now - ts) > STREAK_RETENTION_MS) {
+        delete store.streaks[sid];
+        delete store.streakMeta[sid];
+        changed = true;
+      }
+    }
+    for (const sid of Object.keys(store.streakMeta)) {
+      if (!(sid in store.streaks) && (now - store.streakMeta[sid]) > STREAK_RETENTION_MS) {
+        delete store.streakMeta[sid];
+        changed = true;
+      }
+    }
+
+    store.cacheMeta.lastPrunedAt = now;
+    return changed;
+  }
+
   function persistStore(saveBadgeEl) {
-    purgeOldResolvedTickets();
-    try { localStorage.setItem(LS_BACKUP_KEY, JSON.stringify(store)); } catch (e) {}
+    pruneStaleCache(false);
+    try {
+      localStorage.setItem(LS_BACKUP_KEY, JSON.stringify(store));
+    } catch (e) {
+      // Storage quota fallback: force a cleanup pass and retry once
+      pruneStaleCache(true);
+      try { localStorage.setItem(LS_BACKUP_KEY, JSON.stringify(store)); } catch (e2) {}
+    }
     if (bridgeConnected) {
       window.postMessage({ source: 'KVANT_UI', type: 'STORE_SAVE', payload: store }, '*');
     }
@@ -294,14 +430,6 @@
       clearTimeout(saveBadgeEl._t);
       saveBadgeEl._t = setTimeout(() => saveBadgeEl.classList.remove('visible'), 1100);
     }
-  }
-
-  function purgeOldResolvedTickets() {
-    const now = Date.now();
-    store.tickets = (store.tickets || []).filter((t) => {
-      if (t.status !== 'resolved' || !t.resolvedAt) return true;
-      return (now - t.resolvedAt) < THIRTY_DAYS_MS;
-    });
   }
 
   function openExternal(url, mode) {
@@ -593,6 +721,12 @@
             pauseRange: pInfo.pauseRange || null,
             streak: store.streaks[id] || 0
           };
+        });
+        // Keep active students' streak timestamps fresh (long-term retention >1 year)
+        const seenNow = Date.now();
+        store.streakMeta = store.streakMeta || {};
+        customers.forEach((s) => {
+          if (s.cid && store.streaks?.[s.cid]) store.streakMeta[s.cid] = seenNow;
         });
         return {
           crmId: String(c.id),
@@ -1326,7 +1460,7 @@
   // -------------------------------------------------------------------------
   function getDraft(lessonId) {
     if (!store.drafts[lessonId]) {
-      store.drafts[lessonId] = { note: '', students: {} };
+      store.drafts[lessonId] = { note: '', updatedAt: Date.now(), students: {} };
     }
     return store.drafts[lessonId];
   }
@@ -2187,6 +2321,7 @@
       }
       if (msg.payload?.store) {
         store = mergeDeep(defaultStore(), msg.payload.store);
+        if (pruneStaleCache(false)) persistStore();
       }
       if (!bridgeConnected) {
         bridgeConnected = true;
@@ -2388,6 +2523,7 @@
             confirmLabel: 'Сохранить тему',
             onConfirm: (val) => {
               draft.topicOverride = val.trim() && val.trim() !== l.title ? val.trim() : '';
+              draft.updatedAt = Date.now();
               persistStore();
               rerenderExpandedLesson(lessonId);
               showToast(draft.topicOverride ? 'Тема урока переопределена для CRM' : 'Возвращена тема из ERP');
@@ -2397,7 +2533,7 @@
       });
     },
     updateLessonVideoUrl: (lessonId, val) => {
-      getDraft(lessonId).videoUrl = val;
+      touchDraft(lessonId).videoUrl = val;
       persistStore(document.getElementById('lesson-save-ind'));
     },
     grabLatestTalkRecording: async (lessonId) => {
@@ -2413,7 +2549,7 @@
         showToast(res?.error || 'Запись ещё обрабатывается или не найдена — вставьте ссылку вручную');
         return;
       }
-      getDraft(lessonId).videoUrl = res.url;
+      touchDraft(lessonId).videoUrl = res.url;
       persistStore(document.getElementById('lesson-save-ind'));
       const inp = document.getElementById('lesson-rec-input');
       if (inp) inp.value = res.url;
@@ -2437,6 +2573,7 @@
         });
         return;
       }
+      touchDraft(lessonId);
       getStudentDraft(l, st).present = checked;
       persistStore();
       rerenderExpandedLesson(lessonId);
@@ -2445,6 +2582,7 @@
       const l = lessons.find((x) => x.id === lessonId);
       const st = l?.students.find((s) => s.cid === cid);
       if (!l || !st) return;
+      touchDraft(lessonId);
       getStudentDraft(l, st).reasonId = val;
       persistStore();
       rerenderExpandedLesson(lessonId);
@@ -2453,6 +2591,7 @@
       const l = lessons.find((x) => x.id === lessonId);
       const st = l?.students.find((s) => s.cid === cid);
       if (!l || !st) return;
+      touchDraft(lessonId);
       getStudentDraft(l, st).studentNote = val;
       persistStore(document.getElementById('note-save-ind'));
       // Update only the filled indicator dot without thrashing the expanded modal DOM
@@ -2460,7 +2599,7 @@
       if (btn) btn.classList.toggle('filled', Boolean(val.trim()));
     },
     updateLessonNote: (lessonId, val) => {
-      getDraft(lessonId).note = val;
+      touchDraft(lessonId).note = val;
       persistStore(document.getElementById('lesson-save-ind'));
     },
     sendAbsentList: async (lessonId) => {
@@ -2687,9 +2826,15 @@
     },
     toggleIgnoreWarning: (id) => {
       store.ignoredWarnings = store.ignoredWarnings || [];
+      store.ignoredMeta = store.ignoredMeta || {};
       const i = store.ignoredWarnings.indexOf(id);
-      if (i >= 0) store.ignoredWarnings.splice(i, 1);
-      else store.ignoredWarnings.push(id);
+      if (i >= 0) {
+        store.ignoredWarnings.splice(i, 1);
+        delete store.ignoredMeta[id];
+      } else {
+        store.ignoredWarnings.push(id);
+        store.ignoredMeta[id] = Date.now();
+      }
       persistStore();
       renderHeaderState();
       refreshTopModal('attention', (p) => { p.innerHTML = buildAttentionHtml(); });
