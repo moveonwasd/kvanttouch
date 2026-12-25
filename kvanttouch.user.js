@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         ((квантtouch))
 // @namespace    https://moveonwasd.github.io/kvanttouch/
-// @version      2.0.9
+// @version      2.0.10
 // @description  Мост для синхронизации AlfaCRM, ERP Квантастика, Контур.Толк и Битрикс24 в едином интерфейсе ((квантtouch))
 // @author       Kvantastica
 // @updateURL    https://moveonwasd.github.io/kvanttouch/kvanttouch.user.js
@@ -29,7 +29,7 @@
     'use strict';
 
     const host = window.location.hostname;
-    const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info.script) ? GM_info.script.version : '2.0.9';
+    const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info.script) ? GM_info.script.version : '2.0.10';
     const STORE_KEY = 'kvant_touch_store_v2';
 
     const CRM_BASE = 'https://codeclassonline.s20.online';
@@ -880,8 +880,11 @@
             } else if (type === 'OPEN_TALK_REC') {
                 const talkUrl = payload?.url;
                 if (talkUrl && /^https?:\/\//i.test(talkUrl)) {
-                    const hashName = encodeURIComponent(payload.recordName || '');
-                    GM_openInTab(`${talkUrl}#kvant_rec=${hashName}`, { active: true });
+                    const meta = encodeURIComponent(JSON.stringify({
+                        name: payload.recordName || '',
+                        autoClose: Boolean(payload.autoClose)
+                    }));
+                    GM_openInTab(`${talkUrl}#kvant_rec=${meta}`, { active: true });
                     send('ACTION_RESULT', { ok: true }, requestId);
                 } else {
                     send('ACTION_RESULT', { ok: false, error: 'Не указана корректная ссылка на Контур.Толк' }, requestId);
@@ -987,5 +990,106 @@
                 if (remote && newVal?.reqId) handleErpBridge(newVal);
             });
         }
+    }
+
+    // -------------------------------------------------------------------------
+    // ROLE 3: KONTUR.TALK (*.ktalk.ru)
+    // -------------------------------------------------------------------------
+    else if (host.endsWith('ktalk.ru')) {
+        const hash = window.location.hash || '';
+        if (!hash.includes('kvant_rec=')) return;
+
+        let recMeta = { name: '', autoClose: false };
+        try {
+            const raw = decodeURIComponent(hash.split('kvant_rec=')[1]);
+            if (raw.startsWith('{')) recMeta = JSON.parse(raw);
+            else recMeta.name = raw;
+        } catch (e) {}
+
+        const recordName = String(recMeta.name || '').trim();
+        const autoClose = Boolean(recMeta.autoClose);
+
+        // Remove hash so manual reload doesn't re-trigger
+        try { history.replaceState(null, '', window.location.pathname + window.location.search); } catch (e) {}
+
+        // Copy name immediately as reliable fallback
+        if (recordName) {
+            try { navigator.clipboard.writeText(recordName); } catch (e) {}
+        }
+
+        // Subtle dark-violet status pill in the bottom corner
+        const pill = document.createElement('div');
+        pill.style.cssText = 'position:fixed;bottom:20px;left:50%;transform:translateX(-50%);z-index:999999;background:#21003F;color:#FFFFFF;border:2px solid #E2FA00;border-radius:999px;padding:10px 20px;font-family:system-ui,sans-serif;font-size:14px;box-shadow:0 12px 32px rgba(0,0,0,.45);display:flex;align-items:center;gap:12px;';
+        const statusSpan = document.createElement('span');
+        statusSpan.textContent = recordName ? `((квантtouch)): запуск записи «${recordName}»…` : '((квантtouch)): запуск записи…';
+        pill.appendChild(statusSpan);
+        document.body.appendChild(pill);
+
+        const setNativeValue = (el, val) => {
+            const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')?.set;
+            if (setter) setter.call(el, val);
+            else el.value = val;
+            el.dispatchEvent(new Event('input', { bubbles: true }));
+            el.dispatchEvent(new Event('change', { bubbles: true }));
+        };
+
+        const findBtnByText = (re) => Array.from(document.querySelectorAll('button, a[role="button"]')).find((b) => {
+            if (b.disabled || b.offsetParent === null) return false;
+            const txt = (b.textContent || b.getAttribute('aria-label') || b.getAttribute('title') || '').trim();
+            return re.test(txt);
+        });
+
+        let step = 0; // 0=join browser, 1=open rec menu, 2=fill name & confirm, 3=handoff to app
+        let tries = 0;
+        const timer = setInterval(() => {
+            tries++;
+            if (tries > 40) {
+                clearInterval(timer);
+                statusSpan.textContent = recordName
+                    ? `Название скопировано: «${recordName}» — запустите запись вручную.`
+                    : 'Не удалось автоматически запустить запись.';
+                return;
+            }
+
+            if (step === 0) {
+                const browserBtn = findBtnByText(/продолжить в браузере|войти в браузере|открыть в браузере/i);
+                if (browserBtn) { browserBtn.click(); return; }
+                const recBtn = findBtnByText(/запись|начать запись/i);
+                if (recBtn) { step = 1; recBtn.click(); return; }
+            } else if (step === 1) {
+                const input = document.querySelector('input[type="text"], input[placeholder*="назван" i], input[placeholder*="запис" i]');
+                if (input && input.offsetParent !== null) {
+                    if (recordName) setNativeValue(input, recordName);
+                    step = 2;
+                    return;
+                }
+                const startSubBtn = findBtnByText(/начать запись|запустить запись|старт/i);
+                if (startSubBtn) { startSubBtn.click(); step = 2; }
+            } else if (step === 2) {
+                const confirmBtn = findBtnByText(/^начать$|^начать запись$|^старт$|^записать$/i);
+                if (confirmBtn) confirmBtn.click();
+                statusSpan.textContent = 'Запись запускается — открываем Контур.Толк на ПК…';
+                step = 3;
+                setTimeout(() => {
+                    const appBtn = findBtnByText(/открыть в приложении|в приложении/i);
+                    if (appBtn) {
+                        appBtn.click();
+                    } else {
+                        const roomPath = window.location.pathname.replace(/^\/+/, '');
+                        const deepUrl = `ktalk://${host}/${roomPath}`;
+                        const a = document.createElement('a');
+                        a.href = deepUrl;
+                        a.style.display = 'none';
+                        document.body.appendChild(a);
+                        a.click();
+                        a.remove();
+                    }
+                    if (autoClose) {
+                        setTimeout(() => { try { window.close(); } catch (e) {} }, 1800);
+                    }
+                }, 1500);
+                clearInterval(timer);
+            }
+        }, 500);
     }
 })();
