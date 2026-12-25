@@ -748,10 +748,9 @@ textarea:focus-visible {
   color: var(--ink-white);
   border-radius: var(--radius-modal);
   padding: 28px 30px;
-  box-shadow: 0 28px 80px rgba(8, 0, 18, 0.55);
   animation: popIn 160ms cubic-bezier(0.2, 0.8, 0.2, 1);
 }
-.modal-panel.wide { max-width: 960px; }
+.modal-panel.wide { max-width: 900px; }
 .modal-panel.narrow { max-width: 440px; }
 .modal-panel.compact { max-width: 420px; }
 
@@ -910,9 +909,9 @@ textarea:focus-visible {
   transform: scale(1.06);
 }
 .kk-round .icon {
-  font-size: 13px;
-  width: 13px;
-  height: 13px;
+  font-size: var(--icon-inline);
+  width: var(--icon-inline);
+  height: var(--icon-inline);
 }
 .kk-round:disabled {
   cursor: not-allowed;
@@ -924,6 +923,7 @@ textarea:focus-visible {
   border-radius: var(--radius-pill);
   padding: 5px 14px;
   font-size: 13.5px;
+  font-variant-numeric: tabular-nums;
   cursor: pointer;
   white-space: nowrap;
 }
@@ -935,7 +935,7 @@ textarea:focus-visible {
   appearance: none;
   background: rgba(31, 0, 58, 0.36);
   color: var(--ink-white);
-  border: 1.5px solid rgba(233, 214, 255, 0.45);
+  border: 1.5px solid rgba(233, 214, 255, 0.62);
   border-radius: var(--radius-pill);
   padding: 7px 32px 7px 14px;
   font-size: 13.5px;
@@ -946,7 +946,7 @@ textarea:focus-visible {
   background-position: right 12px center;
 }
 .reason-select:disabled {
-  opacity: 0.42;
+  opacity: 0.58;
   cursor: not-allowed;
 }
 .reason-select option {
@@ -1049,6 +1049,14 @@ textarea:focus-visible {
   resize: vertical;
   min-height: 92px;
 }
+.kv-textarea[readonly] {
+  background: var(--surface-row);
+  color: var(--ink-white);
+}
+.kv-textarea[readonly]::placeholder {
+  color: var(--ink-soft);
+  opacity: 0.72;
+}
 
 .expanded-footer {
   display: flex;
@@ -1136,20 +1144,27 @@ textarea:focus-visible {
   background: var(--accent-yellow);
   color: var(--ink-dark);
 }
+.ticket-card.urgent .meta-chip {
+  background: var(--ink-dark);
+  color: var(--accent-yellow);
+}
 .ticket-card.normal {
   background: var(--accent-purple);
   color: var(--ink-white);
 }
 .ticket-card.ignored {
-  background: rgba(185, 155, 209, 0.38);
-  color: var(--ink-dark);
+  background: rgba(246, 233, 255, 0.14);
+  color: var(--ink-soft);
   cursor: default;
 }
 .ticket-text {
   display: flex;
-  align-items: center;
-  flex-wrap: wrap;
+  align-items: flex-start;
+  flex-wrap: nowrap;
   gap: 6px;
+}
+.ticket-text .icon {
+  margin-top: 2px;
 }
 .ticket-unread {
   position: absolute;
@@ -1160,8 +1175,9 @@ textarea:focus-visible {
   border: 2px solid var(--surface-modal);
   border-radius: var(--radius-pill);
   padding: 1px 7px;
-  font-size: 12.5px;
+  font-size: 13px;
   font-weight: 700;
+  font-variant-numeric: tabular-nums;
 }
 
 .chat-thread {
@@ -1280,9 +1296,13 @@ textarea:focus-visible {
 .setting-inline {
   display: flex;
   align-items: center;
+  justify-content: space-between;
   flex-wrap: wrap;
   gap: 12px;
   font-size: 15px;
+}
+.setting-inline .reason-select {
+  min-width: 180px;
 }
 .setting-check {
   display: flex;
@@ -1319,7 +1339,7 @@ textarea:focus-visible {
   font-size: 15px;
 }
 .kk-sub {
-  color: var(--ink-muted);
+  color: var(--ink-soft);
   font-size: 13px;
 }
 .kk-hw-group {
