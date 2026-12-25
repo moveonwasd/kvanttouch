@@ -5,7 +5,7 @@
 (() => {
   'use strict';
 
-  const REQUIRED_SCRIPT_VERSION = '2.2.3';
+  const REQUIRED_SCRIPT_VERSION = '2.2.4';
   const B24_CHAT_SUPPORT = 'chat2915753'; // Поддержка: педагоги и админы
   const B24_CHAT_ZERO = 'chat2916055';    // Поддержка: новые клиенты + нулевые уроки
   const isZeroLessonText = (s) => /нулев/i.test(String(s || ''));
@@ -1054,8 +1054,12 @@
 
     result.sort((a, b) => a.startMin - b.startMin);
 
-    // Auto-resolve tickets ONLY when CRM, ERP study AND ERP archive all responded cleanly
-    const allSystemsOk = Boolean(payload.crm?.ok && payload.erpStudy?.ok && payload.erpArchive?.ok);
+    // Auto-resolve tickets ONLY when CRM, ERP study AND ERP archive all responded cleanly (and non-partial)
+    const allSystemsOk = Boolean(
+      payload.crm?.ok &&
+      payload.erpStudy?.ok && !payload.erpStudy?.partial &&
+      payload.erpArchive?.ok && !payload.erpArchive?.partial
+    );
     if (allSystemsOk) {
       const activeWarnIds = new Set(warningsList.map((w) => w.id));
       let changed = false;
