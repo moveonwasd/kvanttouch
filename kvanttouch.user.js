@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         ((квантtouch))
 // @namespace    https://moveonwasd.github.io/kvanttouch/
-// @version      2.0.6
+// @version      2.0.7
 // @description  Мост для синхронизации AlfaCRM, ERP Квантастика, Контур.Толк и Битрикс24 в едином интерфейсе ((квантtouch))
 // @author       Kvantastica
 // @updateURL    https://moveonwasd.github.io/kvanttouch/kvanttouch.user.js
@@ -29,7 +29,7 @@
     'use strict';
 
     const host = window.location.hostname;
-    const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info.script) ? GM_info.script.version : '2.0.6';
+    const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info.script) ? GM_info.script.version : '2.0.7';
     const STORE_KEY = 'kvant_touch_store_v2';
 
     const CRM_BASE = 'https://codeclassonline.s20.online';
@@ -442,6 +442,7 @@
                 const pop = await gmRequest({
                     url: `${CRM_BASE}/common/1/ajax/popover?module=teacher&id=${c.id}&regular=0&date=${today}`,
                     expectJson: false,
+                    xhr: true,
                     headers: crmHeaders
                 });
                 if (pop.ok) popovers[String(c.id)] = parsePopoverHtml(pop.text);
@@ -520,21 +521,39 @@
         return fd;
     }
 
+    function checkCrmAjaxResponse(res) {
+        if (!res.ok) return res;
+        const txt = (res.text || '').trim();
+        if (txt.startsWith('{')) {
+            try {
+                const j = JSON.parse(txt);
+                if (j.success === false || j.status === 'error') {
+                    return { ok: false, error: j.message || j.error || 'CRM отклонила действие' };
+                }
+            } catch (e) {}
+        }
+        return res;
+    }
+
     async function crmChangeStatus(lessonId, status) {
-        return gmRequest({
+        const res = await gmRequest({
             url: `${CRM_BASE}/teacher/1/calendar/status?id=${lessonId}&status=${status}`,
             expectJson: false,
+            xhr: true,
             headers: crmHeaders
         });
+        return checkCrmAjaxResponse(res);
     }
 
     async function crmReturnToPlanned(lessonId, currentStatus) {
         if (String(currentStatus) === '3') {
-            return gmRequest({
+            const res = await gmRequest({
                 url: `${CRM_BASE}/teacher/1/calendar/done-to-planned?id=${lessonId}`,
                 expectJson: false,
+                xhr: true,
                 headers: crmHeaders
             });
+            return checkCrmAjaxResponse(res);
         }
         return crmChangeStatus(lessonId, 1);
     }
@@ -544,6 +563,7 @@
             const formRes = await gmRequest({
                 url: `${CRM_BASE}/teacher/1/calendar/update?id=${lessonId}`,
                 expectJson: false,
+                xhr: true,
                 headers: crmHeaders
             });
             if (!formRes.ok) return formRes;
@@ -558,9 +578,11 @@
                     method: 'POST',
                     url: resolveUrl(CRM_BASE, form.getAttribute('action'), `/teacher/1/calendar/update?id=${lessonId}`),
                     data: fd.toString(),
+                    xhr: true,
                     headers: { ...crmHeaders, 'Content-Type': 'application/x-www-form-urlencoded' }
                 });
-                if (!postRes.ok) return postRes;
+                const checked = checkCrmAjaxResponse(postRes);
+                if (!checked.ok) return checked;
             }
         }
         return crmChangeStatus(lessonId, 2);
@@ -570,6 +592,7 @@
         const formRes = await gmRequest({
             url: `${CRM_BASE}/teacher/1/lesson/update?id=${lessonId}&init=1`,
             expectJson: false,
+            xhr: true,
             headers: crmHeaders
         });
         if (!formRes.ok) return formRes;
@@ -624,12 +647,75 @@
             return false;
         });
 
-        return gmRequest({
+        const postRes = await gmRequest({
             method: 'POST',
             url: resolveUrl(CRM_BASE, form.getAttribute('action'), `/teacher/1/lesson/update?id=${lessonId}`),
             data: fd.toString(),
+            xhr: true,
             headers: { ...crmHeaders, 'Content-Type': 'application/x-www-form-urlencoded' }
         });
+        return checkCrmAjaxResponse(postRes);
+    }
+
+    function parseCrmLessonForm(html) {
+        if (!html) return null;
+        try {
+            const doc = new DOMParser().parseFromString(html, 'text/html');
+            const form = doc.querySelector('form.lesson-done-form') || doc.querySelector('form');
+            if (!form) return null;
+            const out = { note: '', topic: '', videoUrl: '', students: {} };
+            const ensureSt = (cid) => {
+                if (!out.students[cid]) out.students[cid] = { present: false, reasonId: '2', studentNote: '' };
+                return out.students[cid];
+            };
+            form.querySelectorAll('input, select, textarea').forEach((el) => {
+                const name = el.name || '';
+                if (name.endsWith('[note]')) out.note = el.value || '';
+                else if (name.endsWith('[custom_temauroka]')) out.topic = el.value || '';
+                else if (name.endsWith('[custom_videouroka]')) out.videoUrl = el.value || '';
+                else {
+                    const am = name.match(/\[details_attends\]\[(\d+)\]/);
+                    if (am && el.type === 'checkbox') { ensureSt(am[1]).present = Boolean(el.checked); return; }
+                    const rm = name.match(/\[details_reason_ids\]\[(\d+)\]/);
+                    if (rm) { ensureSt(rm[1]).reasonId = el.value || '2'; return; }
+                    const nm = name.match(/\[details_notes\]\[(\d+)\]/);
+                    if (nm) { ensureSt(nm[1]).studentNote = el.value || ''; }
+                }
+            });
+            return out;
+        } catch (e) {
+            return null;
+        }
+    }
+
+    async function fetchLessonLiveState(payload) {
+        const { crmId, status, scheduleId } = payload || {};
+        const result = { ok: true, crm: null, erpDetail: null };
+        const tasks = [];
+        if (crmId) {
+            tasks.push((async () => {
+                const url = String(status) === '3'
+                    ? `${CRM_BASE}/teacher/1/lesson/update?id=${crmId}`
+                    : `${CRM_BASE}/teacher/1/lesson/update?id=${crmId}&init=1`;
+                const r = await gmRequest({ url, expectJson: false, xhr: true, headers: crmHeaders });
+                if (r.ok) result.crm = parseCrmLessonForm(r.text);
+            })());
+        }
+        if (scheduleId) {
+            tasks.push((async () => {
+                const r = await gmRequest({
+                    url: `${ERP_BASE}/admin/teacher-study/${scheduleId}`,
+                    expectJson: false,
+                    headers: erpHeaders
+                });
+                if (r.ok) {
+                    const parsed = parseAppDataFromHtml(r.text);
+                    if (parsed) result.erpDetail = parsed;
+                }
+            })());
+        }
+        await Promise.all(tasks);
+        return result;
     }
 
     async function erpApiWithFallback(action, payload, xhrFn) {
@@ -729,6 +815,8 @@
                 send('STORE_SAVED', { ok: true }, requestId);
             } else if (type === 'FETCH_TODAY') {
                 send('TODAY_DATA', await fetchScheduleData(payload?.date, payload?.horizonDays), requestId);
+            } else if (type === 'FETCH_LESSON_LIVE') {
+                send('ACTION_RESULT', await fetchLessonLiveState(payload), requestId);
             } else if (type === 'CRM_CONDUCT') {
                 send('ACTION_RESULT', await crmConductLesson(payload.lessonId, payload.data), requestId);
             } else if (type === 'CRM_CANCEL') {
