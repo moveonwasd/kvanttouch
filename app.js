@@ -1237,7 +1237,7 @@
         ${icon('tri-alert', 'action')}
         <h2 class="modal-title">${esc(title)}</h2>
       </div>
-      <div style="font-size:15px;line-height:1.5;opacity:.92;margin-bottom:20px;">${esc(text)}</div>
+      <div style="font-size:15px;line-height:1.5;opacity:.92;margin-bottom:20px;white-space:pre-line;">${esc(text)}</div>
       <div style="display:flex;justify-content:flex-end;gap:10px;flex-wrap:wrap;">
         <button class="pill-btn ghost" type="button" data-dialog-cancel>${esc(cancelLabel)}</button>
         <button class="pill-btn white" type="button" data-dialog-ok>${esc(confirmLabel)}</button>
