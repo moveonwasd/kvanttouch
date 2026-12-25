@@ -277,11 +277,18 @@
     return defaultStore();
   }
 
+  const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
+  function isPlainObject(v) {
+    return Boolean(v) && typeof v === 'object' && !Array.isArray(v) && (Object.getPrototypeOf(v) === Object.prototype || Object.getPrototypeOf(v) === null);
+  }
+
   function mergeDeep(base, extra) {
     const out = { ...base };
-    if (!extra || typeof extra !== 'object') return out;
+    if (!isPlainObject(extra)) return out;
     for (const k of Object.keys(extra)) {
-      if (extra[k] && typeof extra[k] === 'object' && !Array.isArray(extra[k]) && base[k] && !Array.isArray(base[k])) {
+      if (FORBIDDEN_KEYS.has(k)) continue;
+      if (isPlainObject(extra[k]) && Object.prototype.hasOwnProperty.call(base, k) && isPlainObject(base[k])) {
         out[k] = mergeDeep(base[k], extra[k]);
       } else {
         out[k] = extra[k];
@@ -321,8 +328,9 @@
     const activeLessonIds = new Set(lessons.map((l) => l.id));
 
     // 1. Resolved tickets: keep open forever, purge resolved after ~2+ months
-    const prevTicketsLen = (store.tickets || []).length;
-    store.tickets = (store.tickets || []).filter((t) => {
+    if (!Array.isArray(store.tickets)) store.tickets = [];
+    const prevTicketsLen = store.tickets.length;
+    store.tickets = store.tickets.filter((t) => {
       if (t.status !== 'resolved' || !t.resolvedAt) return true;
       return (now - t.resolvedAt) < CACHE_RETENTION_MS;
     });
@@ -404,7 +412,7 @@
       }
     }
     for (const sid of Object.keys(store.streakMeta)) {
-      if (!(sid in store.streaks) && (now - store.streakMeta[sid]) > STREAK_RETENTION_MS) {
+      if (!Object.prototype.hasOwnProperty.call(store.streaks, sid) && (now - store.streakMeta[sid]) > STREAK_RETENTION_MS) {
         delete store.streakMeta[sid];
         changed = true;
       }
@@ -1352,13 +1360,29 @@
   // -------------------------------------------------------------------------
   // Stacked Blurred Modals (no X buttons, drag-safe backdrop close, Esc)
   // -------------------------------------------------------------------------
+  function syncModalInert() {
+    const main = document.querySelector('main.app-shell');
+    const hasModal = modalStack.length > 0;
+    if (main) main.inert = hasModal;
+    modalStack.forEach((m, i) => {
+      m.layer.inert = i < modalStack.length - 1;
+    });
+  }
+
   function pushModal(id, panelClass, innerHtml, onMount) {
     const root = document.getElementById('modal-root');
     const layer = document.createElement('div');
     layer.className = 'modal-layer';
     layer.dataset.modalId = id;
     layer.style.zIndex = String(100 + modalStack.length * 10);
-    layer.innerHTML = `<div class="modal-panel ${panelClass}" role="dialog" aria-modal="true">${innerHtml}</div>`;
+    layer.innerHTML = `<div class="modal-panel ${panelClass}" role="dialog" aria-modal="true" tabindex="-1">${innerHtml}</div>`;
+
+    const panel = layer.querySelector('.modal-panel');
+    const titleEl = panel.querySelector('.modal-title');
+    if (titleEl) {
+      if (!titleEl.id) titleEl.id = `modal-title-${id}`;
+      panel.setAttribute('aria-labelledby', titleEl.id);
+    }
 
     layer.addEventListener('mousedown', (e) => { dragStartTarget = e.target; });
     layer.addEventListener('click', (e) => {
@@ -1371,8 +1395,24 @@
     root.appendChild(layer);
     const prevFocus = document.activeElement;
     modalStack.push({ id, layer, prevFocus });
+    syncModalInert();
     if (onMount) onMount(layer);
     layer.querySelectorAll('.lesson-logo-svg').forEach(renderBlockySvg);
+    const firstFocusable = panel.querySelector('button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])');
+    try { (firstFocusable || panel).focus({ preventScroll: true }); } catch (e) {}
+  }
+
+  function closeModalById(id) {
+    const idx = modalStack.findIndex((m) => m.id === id);
+    if (idx < 0) return;
+    if (idx === modalStack.length - 1) {
+      popModal();
+      return;
+    }
+    const [removed] = modalStack.splice(idx, 1);
+    if (removed.id.startsWith('kk-')) kkModalState = null;
+    removed.layer.remove();
+    syncModalInert();
   }
 
   function popModal() {
@@ -1380,6 +1420,7 @@
     if (top) {
       if (top.id.startsWith('kk-')) kkModalState = null;
       top.layer.remove();
+      syncModalInert();
       if (top.prevFocus && typeof top.prevFocus.focus === 'function') {
         try { top.prevFocus.focus(); } catch (e) {}
       }
@@ -1532,6 +1573,12 @@
       out.spokeTask = Number(state.form?.spokeTask || 0) + Number(state.form?.otherTask || 0);
     }
     return out;
+  }
+
+  function hasKkPayloadChanges(state) {
+    if (!state) return false;
+    const payload = buildErpCoinPayload(state);
+    return KK_ALL_KEYS.some((k) => Number(payload[k] || 0) !== 0);
   }
 
   function calcKkModalDelta(state) {
@@ -1902,7 +1949,7 @@
         ${kkShowMore ? `<div class="kk-list" style="margin-top:10px;">${KK_ITEMS_MORE.map(itemRow).join('')}</div>` : ''}
       </div>
       <div class="kk-footer">
-        <button class="pill-btn white" type="button" ${delta === 0 ? 'disabled' : ''} onclick="saveKkToErp('${esc(l.id)}','${esc(st.cid)}')">${delta === 0 ? 'Нет изменений' : 'Сохранить в ERP'}</button>
+        <button class="pill-btn white" type="button" ${!hasKkPayloadChanges(s) ? 'disabled' : ''} onclick="saveKkToErp('${esc(l.id)}','${esc(st.cid)}')">${!hasKkPayloadChanges(s) ? 'Нет изменений' : 'Сохранить в ERP'}</button>
       </div>
     `;
   }
@@ -1990,7 +2037,10 @@
       ${ticketFilters.status === 'resolved' ? `<div style="font-size:13px;color:var(--ink-soft);opacity:.82;margin-bottom:14px;">Решённые обращения автоматически удаляются из кэша через 65 дней.</div>` : ''}
       <div class="ticket-list">${cards}</div>
       <div style="display:flex;flex-direction:column;align-items:flex-start;gap:10px;">
-        ${activeWarnCount > 0 ? `<button class="pill-btn yellow" onclick="openAttentionModal()">! Требуют внимания (${activeWarnCount})</button>` : ''}
+        ${activeWarnCount > 0 ? (() => {
+          const hasUrg = pendingWarnings.some((w) => !ignored.has(w.id) && !ticketed.has(w.id) && w.level === 'urgent');
+          return `<button class="pill-btn ${hasUrg ? 'yellow' : 'ghost'}" onclick="openAttentionModal()">${icon(hasUrg ? 'hex-alert' : 'tri-alert')}<span>Требуют внимания (${activeWarnCount})</span></button>`;
+        })() : ''}
         <button class="pill-btn white" onclick="openNewTicketModal()">${icon('ticket-plus')}<span>Новое обращение</span></button>
       </div>
     `;
@@ -2012,7 +2062,7 @@
             return `
               <div class="ticket-card ignored">
                 <span class="ticket-text">${icon(w.level === 'urgent' ? 'hex-alert' : 'tri-alert')}<span>${esc(w.text)} — ${esc(w.groupName)}</span></span>
-                <button class="icon-btn" style="color:var(--ink-dark);" title="Вернуть из игнора" onclick="toggleIgnoreWarning('${esc(w.id)}')">${icon('eye', 'action')}</button>
+                <button class="icon-btn" style="color:inherit;" title="Вернуть из игнора" aria-label="Вернуть из игнора" onclick="toggleIgnoreWarning('${esc(w.id)}')">${icon('eye', 'action')}</button>
               </div>
             `;
           }
@@ -2020,17 +2070,18 @@
             <div class="ticket-card ${w.level === 'urgent' ? 'urgent' : 'normal'}" style="cursor:default;">
               <span class="ticket-text">${icon(w.level === 'urgent' ? 'hex-alert' : 'tri-alert')}<span>${esc(w.text)} для ${esc(w.groupName)}</span></span>
               <div style="display:flex;gap:4px;">
-                <button class="icon-btn" style="color:inherit;" title="Игнорировать" onclick="toggleIgnoreWarning('${esc(w.id)}')">${icon('eye-off', 'action')}</button>
-                <button class="icon-btn" style="color:inherit;" title="Создать обращение" onclick="openNewTicketFromWarning('${esc(w.id)}')">${icon('ticket-plus', 'action')}</button>
+                <button class="icon-btn" style="color:inherit;" title="Игнорировать" aria-label="Игнорировать" onclick="toggleIgnoreWarning('${esc(w.id)}')">${icon('eye-off', 'action')}</button>
+                <button class="icon-btn" style="color:inherit;" title="Создать обращение" aria-label="Создать обращение" onclick="openNewTicketFromWarning('${esc(w.id)}')">${icon('ticket-plus', 'action')}</button>
               </div>
             </div>
           `;
         }).join('')
       : `<div style="text-align:center;color:var(--ink-muted);padding:24px 0;">Всё чисто — предупреждений нет.</div>`;
 
+    const hasUrgHeader = visibleWarnings.some((w) => !ignored.has(w.id) && w.level === 'urgent');
     return `
       <div class="modal-header">
-        <span style="font-size:20px;font-weight:700;">!</span>
+        ${icon(hasUrgHeader ? 'hex-alert' : 'tri-alert', 'action')}
         <h2 class="modal-title">Требуют внимания (${activeCount})</h2>
       </div>
       <div class="ticket-list">${rows}</div>
@@ -2060,6 +2111,8 @@
       type: 'roster_mismatch',
       group: l.entityName,
       student: st.name,
+      lesson: l,
+      date: l.date,
       onlyInErp,
       onlyInCrm,
       sourceWarningId: `roster_mismatch:${l.crm?.crmId || l.erp?.scheduleId || l.id}:`
@@ -2128,22 +2181,22 @@
       <div class="modal-header">
         ${icon('ticket-plus', 'action')}
         <h2 class="modal-title">Новое обращение</h2>
-        ${isNonToday ? `<span class="warn-badge urgent" style="margin-left:auto;">${icon('hex-alert')}<span>Урок на ${esc(formatTicketDayLabel(d.date))}</span></span>` : ''}
+        ${isNonToday ? `<span class="meta-chip" style="margin-left:auto;">${icon('clock')}<span>Урок на ${esc(formatTicketDayLabel(d.date))}</span></span>` : ''}
       </div>
       <div class="new-ticket-fields">
-        <select class="reason-select" onchange="changeTicketDraftType(this.value)">
+        <select class="reason-select" aria-label="Тип обращения" onchange="changeTicketDraftType(this.value)">
           ${Object.entries(ISSUE_TYPES).map(([k, v]) => `<option value="${k}" ${d.type === k ? 'selected' : ''}>${esc(v.label)}</option>`).join('')}
         </select>
-        ${meta.needsGroup ? `<input class="kv-input pill" value="${esc(d.group)}" placeholder="Группа" oninput="updateTicketDraftField('group', this.value)">` : ''}
-        ${meta.needsStudent ? `<input class="kv-input pill" value="${esc(d.student)}" placeholder="Ученик" oninput="updateTicketDraftField('student', this.value)">` : ''}
-        ${meta.fixedChat ? `<select class="reason-select" disabled><option>${esc(meta.fixedChat)}</option></select>` : ''}
+        ${meta.needsGroup ? `<input class="kv-input pill" aria-label="Группа" value="${esc(d.group)}" placeholder="Группа" oninput="updateTicketDraftField('group', this.value)">` : ''}
+        ${meta.needsStudent ? `<input class="kv-input pill" aria-label="Ученик" value="${esc(d.student)}" placeholder="Ученик" oninput="updateTicketDraftField('student', this.value)">` : ''}
+        ${meta.fixedChat ? `<div class="meta-chip" style="align-self:flex-start;padding:7px 14px;">Чат: ${esc(meta.fixedChat)}</div>` : ''}
       </div>
       <div style="position:relative;margin-bottom:20px;">
-        <textarea id="ticket-draft-text" class="kv-textarea" style="background:var(--surface-row);color:var(--ink-white);min-height:110px;" ${d.editing ? '' : 'readonly'} oninput="activeTicketDraft.text=this.value;activeTicketDraft.textManual=true;">${esc(d.text)}</textarea>
-        <button class="icon-btn" style="position:absolute;top:10px;right:10px;" title="Редактировать текст" onclick="toggleTicketTextEdit()">${icon('pencil', 'action')}</button>
+        <textarea id="ticket-draft-text" class="kv-textarea" aria-label="Текст обращения" style="min-height:110px;padding-right:48px;" ${d.editing ? '' : 'readonly'} oninput="onTicketTextInput(this.value)">${esc(d.text)}</textarea>
+        <button id="ticket-edit-btn" class="icon-btn" style="position:absolute;top:10px;right:10px;color:${d.editing ? 'var(--ink-dark)' : 'var(--ink-soft)'};" title="${d.editing ? 'Завершить правку' : 'Редактировать текст'}" aria-label="${d.editing ? 'Завершить правку' : 'Редактировать текст'}" onclick="toggleTicketTextEdit()">${icon(d.editing ? 'check' : 'pencil', 'action')}</button>
       </div>
       <div style="display:flex;justify-content:flex-end;">
-        <button class="pill-btn white" onclick="submitNewTicket()">${icon('send')}<span>Отправить</span></button>
+        <button id="ticket-submit-btn" class="pill-btn white" onclick="submitNewTicket()">${icon('send')}<span>Отправить</span></button>
       </div>
     `;
   }
@@ -2179,10 +2232,10 @@
       </div>
       <div class="chat-thread">${msgs}</div>
       <div class="chat-reply-row">
-        <input id="chat-reply-input" class="kv-input pill" placeholder="Ответ..." onkeydown="if(event.key==='Enter')sendTicketReply('${esc(t.id)}')">
+        <input id="chat-reply-input" class="kv-input pill" aria-label="Ответ в обращении" placeholder="Ответ..." onkeydown="if(event.key==='Enter')sendTicketReply('${esc(t.id)}')">
         <button class="send-circle" onclick="sendTicketReply('${esc(t.id)}')" aria-label="Отправить ответ">${icon('send', 'action')}</button>
       </div>
-      <button class="pill-btn white" onclick="deleteTicket('${esc(t.id)}')">${icon('trash')}<span>Удалить обращение</span></button>
+      <button class="pill-btn ghost" onclick="deleteTicket('${esc(t.id)}')">${icon('trash')}<span>Удалить обращение</span></button>
     `;
   }
 
@@ -2277,10 +2330,10 @@
         <span id="link-save-ind" class="modal-subtitle-note">Сохранено</span>
       </div>
       <div style="display:flex;flex-direction:column;gap:12px;margin-bottom:20px;">
-        <input class="kv-input" style="max-width:220px;" value="${esc(titleVal)}" placeholder="Название" oninput="updateCustomLink('${esc(draftId)}','title',this.value)">
-        <input class="kv-input" value="${esc(urlVal)}" placeholder="Ссылка" oninput="updateCustomLink('${esc(draftId)}','url',this.value)">
+        <input class="kv-input pill" aria-label="Название ссылки" value="${esc(titleVal)}" placeholder="Название" oninput="updateCustomLink('${esc(draftId)}','title',this.value)">
+        <input class="kv-input pill" aria-label="URL ссылки" value="${esc(urlVal)}" placeholder="Ссылка" oninput="updateCustomLink('${esc(draftId)}','url',this.value)">
       </div>
-      ${existing ? `<button class="pill-btn white" onclick="deleteCustomLink('${esc(draftId)}')">${icon('trash', 'action')}<span>Удалить</span></button>` : ''}
+      ${existing ? `<button class="pill-btn white" onclick="deleteCustomLink('${esc(draftId)}')">${icon('trash')}<span>Удалить</span></button>` : ''}
     `);
   }
 
@@ -2291,14 +2344,17 @@
     return new Promise((resolve) => {
       if (!bridgeConnected) { resolve({ ok: false, error: 'Скрипт не подключён' }); return; }
       const id = ++reqSeq;
-      pendingCallbacks.set(id, resolve);
-      setTimeout(() => {
+      const timer = setTimeout(() => {
         if (pendingCallbacks.has(id)) {
           pendingCallbacks.delete(id);
           resolve({ ok: false, unreachable: true, error: 'Таймаут ответа от скрипта' });
         }
       }, timeoutMs);
-      window.postMessage({ source: 'KVANT_UI', type, requestId: id, payload }, '*');
+      pendingCallbacks.set(id, (res) => {
+        clearTimeout(timer);
+        resolve(res);
+      });
+      window.postMessage({ source: 'KVANT_UI', type, requestId: id, payload }, window.location.origin);
     });
   }
 
@@ -2400,16 +2456,16 @@
     toggleKkField: (lessonId, cid, key) => {
       const l = lessons.find((x) => x.id === lessonId);
       const st = l?.students.find((s) => s.cid === cid);
-      if (!l || !st || !kkModalState || kkModalState.cid !== cid) return;
+      if (!l || !st || !kkModalState || kkModalState.lessonId !== lessonId || kkModalState.cid !== cid) return;
       kkModalState.form[key] = !kkModalState.form[key];
       refreshTopModal(`kk-${cid}`, (p) => { p.innerHTML = buildKkHtml(l, st); });
     },
     stepKkCounter: (lessonId, cid, key, delta) => {
       const l = lessons.find((x) => x.id === lessonId);
       const st = l?.students.find((s) => s.cid === cid);
-      if (!l || !st || !kkModalState || kkModalState.cid !== cid) return;
+      if (!l || !st || !kkModalState || kkModalState.lessonId !== lessonId || kkModalState.cid !== cid) return;
       const cur = Number(kkModalState.form[key] || 0);
-      kkModalState.form[key] = cur + delta;
+      kkModalState.form[key] = Math.max(0, cur + delta);
       refreshTopModal(`kk-${cid}`, (p) => { p.innerHTML = buildKkHtml(l, st); });
     },
     setKkHomework: (lessonId, cid, v) => {
@@ -2432,9 +2488,8 @@
     saveKkToErp: async (lessonId, cid) => {
       const l = lessons.find((x) => x.id === lessonId);
       const st = l?.students.find((s) => s.cid === cid);
-      if (!l || !st || !kkModalState || kkModalState.cid !== cid || pendingActions.has(`kk-${cid}`)) return;
-      const delta = calcKkModalDelta(kkModalState);
-      if (delta === 0) return;
+      if (!l || !st || !kkModalState || kkModalState.lessonId !== lessonId || kkModalState.cid !== cid || pendingActions.has(`kk-${cid}`)) return;
+      if (!hasKkPayloadChanges(kkModalState)) return;
       const payloadForm = buildErpCoinPayload(kkModalState);
       if (!st.erpUserId || !st.erpJournalId) {
         showToast('Нет привязки ученика к ERP');
@@ -2450,7 +2505,7 @@
           console.log('[kvanttouch] saveKkToErp after:', verify?.data?.result);
           showToast('Кодкоины сохранены в ERP');
           kkModalState = null;
-          popModal();
+          closeModalById(`kk-${cid}`);
           rerenderExpandedLesson(lessonId);
           fetchToday();
           return;
@@ -2470,6 +2525,7 @@
       try {
         const res = await callBridge('ERP_START', { scheduleId: l.erp.scheduleId });
         if (!res?.ok) { showToast(`Не удалось начать в ERP: ${res?.error || 'ошибка'}`); return; }
+        autoStartAttempted.add(l.erp.scheduleId);
         l.erp.startAt = new Date().toISOString();
         const rawErp = (lastPayload?.erpStudy?.data?.data || []).find((e) => String(e.scheduleId || e.id) === l.erp.scheduleId);
         if (rawErp) rawErp.start_at = l.erp.startAt;
@@ -2563,18 +2619,28 @@
         showToast('Урок ещё идёт — сначала завершите запись в Контур.Толке');
         return;
       }
-      if (!store.settings.talkUrl) { openSettingsModal(); return; }
-      showToast('Открываем записи Контур.Толка…');
-      const res = await callBridge('GRAB_TALK_REC', { talkUrl: store.settings.talkUrl }, 22000);
-      if (!res?.ok || !res.url) {
-        showToast(res?.error || 'Запись ещё обрабатывается или не найдена — вставьте ссылку вручную');
+      if (!store.settings.talkUrl) {
+        showToast('Сначала укажите ссылку на Контур.Толк в настройках');
+        openSettingsModal();
         return;
       }
-      touchDraft(lessonId).videoUrl = res.url;
-      persistStore(document.getElementById('lesson-save-ind'));
-      const inp = document.getElementById('lesson-rec-input');
-      if (inp) inp.value = res.url;
-      showToast('Ссылка на запись получена и вставлена');
+      if (pendingActions.has(`grab-rec-${lessonId}`)) return;
+      pendingActions.add(`grab-rec-${lessonId}`);
+      try {
+        showToast('Открываем записи Контур.Толка…');
+        const res = await callBridge('GRAB_TALK_REC', { talkUrl: store.settings.talkUrl }, 36000);
+        if (!res?.ok || !res.url) {
+          showToast(res?.error || 'Запись ещё обрабатывается или не найдена — вставьте ссылку вручную');
+          return;
+        }
+        touchDraft(lessonId).videoUrl = res.url;
+        persistStore(document.getElementById('lesson-save-ind'));
+        const inp = document.getElementById('lesson-rec-input');
+        if (inp) inp.value = res.url;
+        showToast('Ссылка на запись получена и вставлена');
+      } finally {
+        pendingActions.delete(`grab-rec-${lessonId}`);
+      }
     },
     toggleStudentPresent: (lessonId, cid, checked) => {
       const l = lessons.find((x) => x.id === lessonId);
@@ -2625,33 +2691,49 @@
     },
     sendAbsentList: async (lessonId) => {
       const l = lessons.find((x) => x.id === lessonId);
-      if (!l) return;
-      const absent = l.students.filter((st) => st.inCrm && !getStudentDraft(l, st).present).map((st) => st.name);
+      if (!l || pendingActions.has(`absent-${lessonId}`)) return;
+      const crmStudents = l.students.filter((st) => st.inCrm);
+      const absent = crmStudents.filter((st) => !st.paused && !getStudentDraft(l, st).present).map((st) => st.name);
+      const frozen = crmStudents.filter((st) => st.paused).map((st) => st.name);
       const isZero = isZeroLessonText(l.title) || isZeroLessonText(l.erp?.lessonTitle) || isZeroLessonText(l.entityName);
       const dialogId = isZero ? B24_CHAT_ZERO : B24_CHAT_SUPPORT;
       const chatName = isZero ? 'Поддержка: новые клиенты + нулевые уроки' : 'Поддержка: педагоги и админы';
-      const text = `${l.entityName} (${l.startTime})\nОтсутствуют:\n${absent.length ? absent.map((n) => `— ${n}`).join('\n') : '— все на месте'}`;
+      const lines = [
+        `${l.entityName} (${l.startTime})`,
+        'Отсутствуют:',
+        ...(absent.length ? absent.map((n) => `— ${n}`) : ['— все на месте'])
+      ];
+      if (frozen.length) {
+        lines.push('', 'На заморозке:', ...frozen.map((n) => `— ${n}`));
+      }
+      const text = lines.join('\n');
 
       const doSend = async () => {
-        if (!store.settings.b24Webhook) {
-          try { await navigator.clipboard.writeText(text); } catch (e) {}
-          showToast('Список скопирован в буфер (вебхук Б24 не указан)');
-          return;
+        if (pendingActions.has(`absent-${lessonId}`)) return;
+        pendingActions.add(`absent-${lessonId}`);
+        try {
+          if (!store.settings.b24Webhook) {
+            try { await navigator.clipboard.writeText(text); } catch (e) {}
+            showToast('Список скопирован в буфер (вебхук Б24 не указан)');
+            return;
+          }
+          const res = await callBridge('B24_CALL', {
+            webhook: store.settings.b24Webhook,
+            method: 'im.message.add',
+            params: { DIALOG_ID: dialogId, MESSAGE: text }
+          });
+          if (!res?.ok) {
+            try { await navigator.clipboard.writeText(text); } catch (e) {}
+            showToast(`Не удалось отправить в Б24 (${res?.error || 'ошибка'}) — скопировано в буфер`);
+            return;
+          }
+          store.absentSent[l.id] = Date.now();
+          persistStore();
+          rerenderExpandedLesson(lessonId);
+          showToast(`Отправлено в «${chatName}»`);
+        } finally {
+          pendingActions.delete(`absent-${lessonId}`);
         }
-        const res = await callBridge('B24_CALL', {
-          webhook: store.settings.b24Webhook,
-          method: 'im.message.add',
-          params: { DIALOG_ID: dialogId, MESSAGE: text }
-        });
-        if (!res?.ok) {
-          try { await navigator.clipboard.writeText(text); } catch (e) {}
-          showToast(`Не удалось отправить в Б24 (${res?.error || 'ошибка'}) — скопировано в буфер`);
-          return;
-        }
-        store.absentSent[l.id] = Date.now();
-        persistStore();
-        rerenderExpandedLesson(lessonId);
-        showToast(`Отправлено в «${chatName}»`);
       };
 
       openConfirmModal({
@@ -2868,12 +2950,25 @@
       }
       refreshTopModal('new-ticket', (p) => { p.innerHTML = buildNewTicketHtml(); });
     },
+    onTicketTextInput: (val) => {
+      if (!activeTicketDraft) return;
+      activeTicketDraft.text = val;
+      activeTicketDraft.textManual = true;
+    },
     toggleTicketTextEdit: () => {
+      if (!activeTicketDraft) return;
       activeTicketDraft.editing = !activeTicketDraft.editing;
       const ta = document.getElementById('ticket-draft-text');
+      const btn = document.getElementById('ticket-edit-btn');
       if (ta) {
         ta.readOnly = !activeTicketDraft.editing;
         if (activeTicketDraft.editing) ta.focus();
+      }
+      if (btn) {
+        btn.innerHTML = icon(activeTicketDraft.editing ? 'check' : 'pencil', 'action');
+        btn.title = activeTicketDraft.editing ? 'Завершить правку' : 'Редактировать текст';
+        btn.setAttribute('aria-label', btn.title);
+        btn.style.color = activeTicketDraft.editing ? 'var(--ink-dark)' : 'var(--ink-soft)';
       }
     },
     updateTicketDraftField: (field, val) => {
@@ -2892,7 +2987,7 @@
     },
     submitNewTicket: async () => {
       const d = activeTicketDraft;
-      if (!d) return;
+      if (!d || pendingActions.has('new-ticket')) return;
       // Always read live text directly from textarea so edits are never lost
       const ta = document.getElementById('ticket-draft-text');
       const msgText = ((ta ? ta.value : d.text) || '').trim();
@@ -2901,69 +2996,84 @@
 
       const meta = ISSUE_TYPES[d.type] || ISSUE_TYPES.other;
       const title = `${meta.label}${d.student ? ` у ${d.student}` : ''}${d.group ? ` для ${d.group}` : ''}`;
-      const isZero = isZeroLessonText(d.group) || isZeroLessonText(msgText);
+      const origLesson = d.extra?.lesson || null;
+      const isZero = isZeroLessonText(d.group) || isZeroLessonText(msgText) || isZeroLessonText(origLesson?.title) || isZeroLessonText(origLesson?.erp?.lessonTitle);
       const dialogId = isZero ? B24_CHAT_ZERO : B24_CHAT_SUPPORT;
       const nowStr = new Date().toLocaleString('ru-RU', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
       let b24MessageId = null;
 
-      if (store.settings.b24Webhook) {
-        const res = await callBridge('B24_CALL', {
-          webhook: store.settings.b24Webhook,
-          method: 'im.message.add',
-          params: { DIALOG_ID: dialogId, MESSAGE: msgText }
-        });
-        if (!res?.ok) {
-          showToast(`Не удалось отправить в Б24 (${res?.error || 'ошибка'}) — сохранено локально`);
+      pendingActions.add('new-ticket');
+      const submitBtn = document.getElementById('ticket-submit-btn');
+      if (submitBtn) submitBtn.disabled = true;
+      try {
+        if (store.settings.b24Webhook) {
+          const res = await callBridge('B24_CALL', {
+            webhook: store.settings.b24Webhook,
+            method: 'im.message.add',
+            params: { DIALOG_ID: dialogId, MESSAGE: msgText }
+          });
+          if (!res?.ok) {
+            showToast(`Не удалось отправить в Б24 (${res?.error || 'ошибка'}) — сохранено локально`);
+          } else {
+            b24MessageId = res.data?.result || null;
+            showToast('Обращение отправлено в Битрикс24');
+          }
         } else {
-          b24MessageId = res.data?.result || null;
-          showToast('Обращение отправлено в Битрикс24');
+          showToast('Сохранено локально (вебхук Б24 не указан)');
         }
-      } else {
-        showToast('Сохранено локально (вебхук Б24 не указан)');
-      }
 
-      store.tickets.unshift({
-        id: `t-${Date.now()}`,
-        type: d.type,
-        level: meta.level,
-        status: 'open',
-        date: d.date || selectedDate,
-        title,
-        b24DialogId: store.settings.b24Webhook && b24MessageId ? dialogId : null,
-        b24MessageId,
-        sourceWarningId: d.sourceWarningId,
-        unread: 0,
-        messages: [{ self: true, author: 'Вы', text: msgText, time: nowStr }]
-      });
-      persistStore();
-      renderHeaderState();
-      popModal();
-      // Refresh any underlying attention / tickets modals so handled warning disappears immediately
-      modalStack.forEach((m) => {
-        if (m.id === 'attention') m.layer.querySelector('.modal-panel').innerHTML = buildAttentionHtml();
-        if (m.id === 'tickets') m.layer.querySelector('.modal-panel').innerHTML = buildTicketsHtml();
-      });
+        store.tickets.unshift({
+          id: `t-${Date.now()}`,
+          type: d.type,
+          level: meta.level,
+          status: 'open',
+          date: d.date || selectedDate,
+          title,
+          b24DialogId: store.settings.b24Webhook && b24MessageId ? dialogId : null,
+          b24MessageId,
+          sentToB24: Boolean(b24MessageId),
+          sourceWarningId: d.sourceWarningId,
+          unread: 0,
+          messages: [{ self: true, author: 'Вы', text: msgText, time: nowStr }]
+        });
+        persistStore();
+        renderHeaderState();
+        closeModalById('new-ticket');
+        // Refresh any underlying attention / tickets modals so handled warning disappears immediately
+        modalStack.forEach((m) => {
+          if (m.id === 'attention') m.layer.querySelector('.modal-panel').innerHTML = buildAttentionHtml();
+          if (m.id === 'tickets') m.layer.querySelector('.modal-panel').innerHTML = buildTicketsHtml();
+        });
+      } finally {
+        pendingActions.delete('new-ticket');
+        if (submitBtn) submitBtn.disabled = false;
+      }
     },
     sendTicketReply: async (id) => {
       const t = store.tickets.find((x) => x.id === id);
       const inp = document.getElementById('chat-reply-input');
       const text = (inp?.value || '').trim();
-      if (!t || !text) return;
-      if (store.settings.b24Webhook && t.b24DialogId) {
-        const res = await callBridge('B24_CALL', {
-          webhook: store.settings.b24Webhook,
-          method: 'im.message.add',
-          params: { DIALOG_ID: t.b24DialogId, MESSAGE: text }
-        });
-        if (!res?.ok) {
-          showToast(`Не удалось отправить в Б24: ${res?.error || 'ошибка'}`);
-          return;
+      if (!t || !text || pendingActions.has(`reply-${id}`)) return;
+      pendingActions.add(`reply-${id}`);
+      try {
+        if (store.settings.b24Webhook && t.b24DialogId) {
+          const res = await callBridge('B24_CALL', {
+            webhook: store.settings.b24Webhook,
+            method: 'im.message.add',
+            params: { DIALOG_ID: t.b24DialogId, MESSAGE: text }
+          });
+          if (!res?.ok) {
+            showToast(`Не удалось отправить в Б24: ${res?.error || 'ошибка'}`);
+            return;
+          }
         }
+        const nowStr = new Date().toLocaleString('ru-RU', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+        t.messages.push({ self: true, author: 'Вы', text, time: nowStr });
+        persistStore();
+        refreshTopModal(`chat-${t.id}`, (p) => { p.innerHTML = buildTicketChatHtml(t); });
+      } finally {
+        pendingActions.delete(`reply-${id}`);
       }
-      const nowStr = new Date().toLocaleString('ru-RU', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
-      t.messages.push({ self: true, author: 'Вы', text, time: nowStr });
-      persistStore();
-      refreshTopModal(`chat-${t.id}`, (p) => { p.innerHTML = buildTicketChatHtml(t); });
     },
     deleteTicket: (id) => {
       const t = store.tickets.find((x) => x.id === id);
@@ -2971,11 +3081,13 @@
       const finishDelete = (ignoreWarn) => {
         if (ignoreWarn && t.sourceWarningId && !store.ignoredWarnings.includes(t.sourceWarningId)) {
           store.ignoredWarnings.push(t.sourceWarningId);
+          store.ignoredMeta = store.ignoredMeta || {};
+          store.ignoredMeta[t.sourceWarningId] = Date.now();
         }
         store.tickets = store.tickets.filter((x) => x.id !== id);
         persistStore();
         renderHeaderState();
-        popModal();
+        closeModalById(`chat-${id}`);
         refreshTopModal('tickets', (p) => { p.innerHTML = buildTicketsHtml(); });
       };
       if (t.status === 'open' && t.sourceWarningId && pendingWarnings.some((w) => w.id === t.sourceWarningId)) {
@@ -3053,6 +3165,7 @@
   });
 
   const autoStartAttempted = new Set();
+  const autoStartInFlight = new Set();
 
   async function checkAutoStartErp() {
     if (!bridgeConnected || selectedDate !== getTodayISO()) return;
@@ -3061,23 +3174,42 @@
     for (const l of lessons) {
       if (!l.crm || l.status !== '1' || !l.erp) continue;
       const sid = l.erp.scheduleId;
-      if (autoStartAttempted.has(sid)) continue;
+      if (autoStartAttempted.has(sid) || autoStartInFlight.has(sid)) continue;
       if (l.erp.startAt || l.erp.endAt) continue;
-      if (!l.erp.flag || !l.erp.detail?.hasMaterials) continue;
       if (nowMin < l.startMin - 15 || nowMin > l.endMin) continue;
 
-      const res = await callBridge('ERP_START', { scheduleId: sid });
-      if (res?.ok) {
-        autoStartAttempted.add(sid);
-        l.erp.startAt = new Date().toISOString();
-        const rawErp = (lastPayload?.erpStudy?.data?.data || []).find((e) => String(e.scheduleId || e.id) === sid);
-        if (rawErp) rawErp.start_at = l.erp.startAt;
-        showToast(`Урок ${l.entityName} начат в ERP`);
-      } else if (res?.status === 400 || res?.status === 422) {
-        autoStartAttempted.add(sid);
-        console.warn('[kvanttouch] Auto-start ERP rejected permanently for', sid, res);
-      } else {
-        console.warn('[kvanttouch] Auto-start ERP transient failure for', sid, res);
+      autoStartInFlight.add(sid);
+      try {
+        // Refresh live ERP state once inside the window so auto-start works without manual F5
+        if (!l.erp.flag || !l.erp.detail?.hasMaterials) {
+          const live = await callBridge('FETCH_LESSON_LIVE', { crmId: l.crm.crmId, scheduleId: sid }, 12000);
+          const freshDetail = live?.detail || null;
+          if (freshDetail) {
+            l.erp.detail = { ...(l.erp.detail || {}), ...freshDetail };
+            if (freshDetail.flag !== undefined) l.erp.flag = Boolean(freshDetail.flag);
+            if (freshDetail.startAt) l.erp.startAt = freshDetail.startAt;
+            if (freshDetail.endAt) l.erp.endAt = freshDetail.endAt;
+          }
+          if (l.erp.startAt || l.erp.endAt) { autoStartAttempted.add(sid); continue; }
+          if (!l.erp.detail?.hasMaterials) continue;
+        }
+
+        const res = await callBridge('ERP_START', { scheduleId: sid });
+        if (res?.ok) {
+          autoStartAttempted.add(sid);
+          l.erp.startAt = new Date().toISOString();
+          const rawErp = (lastPayload?.erpStudy?.data?.data || []).find((e) => String(e.scheduleId || e.id) === sid);
+          if (rawErp) rawErp.start_at = l.erp.startAt;
+          showToast(`Урок ${l.entityName} начат в ERP`);
+        } else if (res?.status === 400 || res?.status === 422) {
+          // Only mark permanent if message doesn't mean "too early"
+          autoStartAttempted.add(sid);
+          console.warn('[kvanttouch] Auto-start ERP rejected permanently for', sid, res);
+        } else {
+          console.warn('[kvanttouch] Auto-start ERP transient failure for', sid, res);
+        }
+      } finally {
+        autoStartInFlight.delete(sid);
       }
     }
   }
@@ -3129,7 +3261,19 @@
         return;
       }
       tries++;
-      window.postMessage({ source: 'KVANT_UI', type: 'PING' }, '*');
+      window.postMessage({ source: 'KVANT_UI', type: 'PING' }, window.location.origin);
     }, 220);
+
+    // Re-sync schedule when returning from sleep/background tab or regaining internet
+    let lastVisibleFetchAt = Date.now();
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible' && bridgeConnected && (Date.now() - lastVisibleFetchAt) > 180000) {
+        lastVisibleFetchAt = Date.now();
+        fetchToday();
+      }
+    });
+    window.addEventListener('online', () => {
+      if (bridgeConnected) fetchToday();
+    });
   })();
 })();
