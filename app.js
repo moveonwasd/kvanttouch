@@ -1905,6 +1905,8 @@
       type,
       group,
       student,
+      extra,
+      textManual: false,
       sourceWarningId: prefill.sourceWarningId || null,
       text: generateTicketText(type, group, student, extra),
       editing: false
@@ -1948,12 +1950,12 @@
         <select class="reason-select" onchange="changeTicketDraftType(this.value)">
           ${Object.entries(ISSUE_TYPES).map(([k, v]) => `<option value="${k}" ${d.type === k ? 'selected' : ''}>${esc(v.label)}</option>`).join('')}
         </select>
-        ${meta.needsGroup ? `<input class="kv-input pill" value="${esc(d.group)}" placeholder="Группа" oninput="activeTicketDraft.group=this.value">` : ''}
-        ${meta.needsStudent ? `<input class="kv-input pill" value="${esc(d.student)}" placeholder="Ученик" oninput="activeTicketDraft.student=this.value">` : ''}
+        ${meta.needsGroup ? `<input class="kv-input pill" value="${esc(d.group)}" placeholder="Группа" oninput="updateTicketDraftField('group', this.value)">` : ''}
+        ${meta.needsStudent ? `<input class="kv-input pill" value="${esc(d.student)}" placeholder="Ученик" oninput="updateTicketDraftField('student', this.value)">` : ''}
         ${meta.fixedChat ? `<select class="reason-select" disabled><option>${esc(meta.fixedChat)}</option></select>` : ''}
       </div>
       <div style="position:relative;margin-bottom:20px;">
-        <textarea id="ticket-draft-text" class="kv-textarea" style="background:var(--surface-row);color:var(--ink-white);min-height:110px;" ${d.editing ? '' : 'readonly'} oninput="activeTicketDraft.text=this.value">${esc(d.text)}</textarea>
+        <textarea id="ticket-draft-text" class="kv-textarea" style="background:var(--surface-row);color:var(--ink-white);min-height:110px;" ${d.editing ? '' : 'readonly'} oninput="activeTicketDraft.text=this.value;activeTicketDraft.textManual=true;">${esc(d.text)}</textarea>
         <button class="icon-btn" style="position:absolute;top:10px;right:10px;" title="Редактировать текст" onclick="toggleTicketTextEdit()">${icon('pencil', 'action')}</button>
       </div>
       <div style="display:flex;justify-content:flex-end;">
@@ -2669,6 +2671,20 @@
       activeTicketDraft.editing = !activeTicketDraft.editing;
       const ta = document.getElementById('ticket-draft-text');
       if (ta) { ta.readOnly = !activeTicketDraft.editing; if (activeTicketDraft.editing) ta.focus(); }
+    },
+    updateTicketDraftField: (field, val) => {
+      if (!activeTicketDraft) return;
+      activeTicketDraft[field] = val;
+      if (!activeTicketDraft.textManual) {
+        activeTicketDraft.text = generateTicketText(
+          activeTicketDraft.type,
+          activeTicketDraft.group,
+          activeTicketDraft.student,
+          activeTicketDraft.extra || {}
+        );
+        const ta = document.getElementById('ticket-draft-text');
+        if (ta) ta.value = activeTicketDraft.text;
+      }
     },
     submitNewTicket: async () => {
       const d = activeTicketDraft;
