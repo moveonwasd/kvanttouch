@@ -5,7 +5,7 @@
 (() => {
   'use strict';
 
-  const REQUIRED_SCRIPT_VERSION = '2.1.1';
+  const REQUIRED_SCRIPT_VERSION = '2.1.2';
   const LS_BACKUP_KEY = 'kvant_touch_store_v2_backup';
   const THIRTY_DAYS_MS = 30 * 24 * 60 * 60 * 1000;
 
@@ -178,7 +178,9 @@
     'list': 'ph-bold ph-list-bullets',
     'quiz': 'ph-fill ph-question',
     'minus': 'ph-bold ph-minus',
-    'plus': 'ph-bold ph-plus'
+    'plus': 'ph-bold ph-plus',
+    'video': 'ph-bold ph-video-camera',
+    'download': 'ph-bold ph-download-simple'
   };
 
   function icon(name, size = 'inline') {
@@ -1116,7 +1118,7 @@
         if (hasErp && hasMaterials) {
           btns.push(`<button class="card-action-btn" title="Материалы урока" aria-label="Материалы урока" onclick="event.stopPropagation();openLessonMaterials('${esc(l.id)}')">${icon('doc', 'action')}</button>`);
         }
-        btns.push(`<button class="card-action-btn" title="Скопировать название записи и войти в конференцию" aria-label="Скопировать название записи и войти в конференцию" onclick="event.stopPropagation();startTalkRecording('${esc(l.id)}')">${icon('rec', 'action')}</button>`);
+        btns.push(`<button class="card-action-btn" title="Скопировать название записи и войти в конференцию" aria-label="Скопировать название записи и войти в конференцию" onclick="event.stopPropagation();startTalkRecording('${esc(l.id)}')">${icon('video', 'action')}</button>`);
         if (hasErp && hasPres) {
           btns.push(`<button class="card-action-btn" title="Презентация" aria-label="Презентация" onclick="event.stopPropagation();openLessonPresentation('${esc(l.id)}')">${icon('pres', 'action')}</button>`);
         }
@@ -1473,7 +1475,7 @@
     if (hasErp && hasMaterials) {
       headBtns.push(`<button class="pill-btn white" onclick="openLessonMaterials('${esc(l.id)}')">${icon('doc')}<span>Материалы</span></button>`);
     }
-    headBtns.push(`<button class="pill-btn white" onclick="startTalkRecording('${esc(l.id)}')" title="Скопировать название записи и войти в конференцию">${icon('rec')}<span>Войти в конференцию</span></button>`);
+    headBtns.push(`<button class="pill-btn white" onclick="startTalkRecording('${esc(l.id)}')" title="Скопировать название записи и войти в конференцию">${icon('video')}<span>Войти в конференцию</span></button>`);
     if (hasErp && hasPres) {
       headBtns.push(`<button class="pill-btn white" onclick="openLessonPresentation('${esc(l.id)}')">${icon('pres')}<span>Презентация</span></button>`);
     }
@@ -1596,7 +1598,7 @@
           <label class="field-label">Ссылка на запись</label>
           <div class="recording-row">
             <input class="kv-input pill" id="lesson-rec-input" value="${esc(draft.videoUrl || l.crm?.videoUrl || '')}" placeholder="Вставьте ссылку на запись Контур.Толк" oninput="updateLessonVideoUrl('${esc(l.id)}', this.value)">
-            <button class="pill-btn ghost" type="button" onclick="grabLatestTalkRecording('${esc(l.id)}')">${icon('rec')}<span>Взять последнюю из Толка</span></button>
+            <button class="pill-btn ghost" type="button" onclick="grabLatestTalkRecording('${esc(l.id)}')">${icon('download')}<span>Взять последнюю из Толка</span></button>
           </div>
         </div>
         <div class="expanded-footer-row"><button class="pill-btn ${sentAt ? 'ghost' : 'white'}" onclick="sendAbsentList('${esc(l.id)}')">${icon('chat')}<span>${absentBtnText}</span></button></div>` : ''}
