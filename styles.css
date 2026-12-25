@@ -1137,6 +1137,8 @@ textarea:focus-visible {
   padding: 13px 16px;
   text-decoration: none;
   color: var(--ink-white);
+  cursor: pointer;
+  user-select: none;
   transition: background var(--t-fast);
 }
 .link-card:hover {
