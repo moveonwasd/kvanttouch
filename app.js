@@ -5,7 +5,7 @@
 (() => {
   'use strict';
 
-  const REQUIRED_SCRIPT_VERSION = '2.0.14';
+  const REQUIRED_SCRIPT_VERSION = '2.1.0';
   const LS_BACKUP_KEY = 'kvant_touch_store_v2_backup';
   const THIRTY_DAYS_MS = 30 * 24 * 60 * 60 * 1000;
 
@@ -137,6 +137,8 @@
       el = document.createElement('div');
       el.id = 'kv-toast';
       el.className = 'toast-bar';
+      el.setAttribute('role', 'status');
+      el.setAttribute('aria-live', 'polite');
       document.body.appendChild(el);
     }
     el.textContent = msg;
@@ -879,9 +881,9 @@
 
     result.sort((a, b) => a.startMin - b.startMin);
 
-    // Auto-resolve tickets ONLY when BOTH CRM and ERP responded cleanly for dateStr
-    const bothSystemsOk = Boolean(payload.crm?.ok && (payload.erpStudy?.ok || payload.erpArchive?.ok));
-    if (bothSystemsOk) {
+    // Auto-resolve tickets ONLY when CRM, ERP study AND ERP archive all responded cleanly
+    const allSystemsOk = Boolean(payload.crm?.ok && payload.erpStudy?.ok && payload.erpArchive?.ok);
+    if (allSystemsOk) {
       const activeWarnIds = new Set(warningsList.map((w) => w.id));
       let changed = false;
       store.tickets.forEach((t) => {
@@ -995,10 +997,12 @@
       if (!store.settings.talkUrl) {
         items.push(`<button class="system-notice" onclick="openSettingsModal()">${icon('hex-alert')}<span>Не указана ссылка на <strong>Контур.Толк</strong>. <strong>Нажмите здесь</strong>, чтобы добавить в настройках.</span></button>`);
       } else if (lastPayload.talkAuthOk === false) {
-        items.push(`<a class="system-notice" href="${esc(store.settings.talkUrl)}" target="_blank" rel="noopener">${icon('hex-alert')}<span>Не выполнен вход в <strong>Контур.Толк</strong>. <strong>Нажмите здесь</strong>, чтобы войти.</span></a>`);
-      }
-      if (!store.settings.b24Webhook) {
-        items.push(`<button class="system-notice" onclick="openSettingsModal()">${icon('hex-alert')}<span>Не указан вебхук <strong>Битрикс24</strong>. <strong>Нажмите здесь</strong>, чтобы добавить в настройках.</span></button>`);
+        const cleanTalk = safeUrl(store.settings.talkUrl);
+        if (cleanTalk) {
+          items.push(`<a class="system-notice" href="${esc(cleanTalk)}" target="_blank" rel="noopener noreferrer">${icon('hex-alert')}<span>Не выполнен вход в <strong>Контур.Толк</strong>. <strong>Нажмите здесь</strong>, чтобы войти.</span></a>`);
+        } else {
+          items.push(`<button class="system-notice" onclick="openSettingsModal()">${icon('hex-alert')}<span>Некорректная ссылка на <strong>Контур.Толк</strong>. <strong>Нажмите здесь</strong>, чтобы исправить.</span></button>`);
+        }
       }
     }
 
@@ -1301,9 +1305,10 @@
     if (!d.students[st.cid]) {
       d.students[st.cid] = {
         present: Boolean(st.connectedInErp),
+        presentTouched: false,
         reasonId: st.paused ? '6' : '2',
         studentNote: '',
-        kkForm: { homeWork: 0, counters: {} }
+        kkForm: { homeWork1: false, homeWork2: false, homeWork3: false, counters: {} }
       };
     }
     return d.students[st.cid];
@@ -1370,6 +1375,11 @@
       }
       if (res.crm.topic && l.crm) l.crm.topic = res.crm.topic;
       if (res.crm.videoUrl && l.crm) l.crm.videoUrl = res.crm.videoUrl;
+      const rawCrm = (lastPayload?.crm?.data?.collection || []).find((c) => String(c.id) === l.crm?.crmId);
+      if (rawCrm) {
+        if (res.crm.topic) rawCrm.topic = res.crm.topic;
+        if (res.crm.videoUrl) rawCrm.videoUrl = res.crm.videoUrl;
+      }
       Object.entries(res.crm.students || {}).forEach(([cid, sInfo]) => {
         const st = l.students.find((x) => x.cid === cid);
         if (!st) return;
@@ -1433,7 +1443,7 @@
       const kkSum = baseLessonCoins + kkDraft;
       const balChip = st.balance != null
         ? (st.balance <= 0
-          ? `<span class="warn-badge normal static">${icon('tri-alert')}<span>${st.balance} ост.</span></span>`
+          ? `<button class="warn-badge normal" type="button" onclick="openNewTicketModal({type:'no_lessons',group:'${esc(l.entityName)}',student:'${esc(st.name)}'})">${icon('tri-alert')}<span>${st.balance} ост.</span></button>`
           : `<span class="meta-chip">${st.balance} ост.</span>`)
         : '';
       const streakChip = st.streak > 0 ? `<span class="meta-chip">${icon('flame')}<span>${st.streak}</span></span>` : '';
@@ -1497,7 +1507,14 @@
     if (canReturn) {
       footerActions.push(`<button class="pill-btn ghost" onclick="returnLessonAction('${esc(l.id)}')">Вернуть в план</button>`);
     }
-    if (!l.crm && l.erp && l.erp.lifecycleState !== 'completed' && !l.erp.endAt && l.erp.detail?.selfServiceAllowed !== false) {
+    if (l.crm && l.status === '3') {
+      footerActions.push(`<button class="pill-btn white" onclick="saveConductedCrmAction('${esc(l.id)}')">${icon('check')}<span>Сохранить в CRM</span></button>`);
+    }
+    if (l.erp && !l.erp.startAt && !l.erp.endAt && l.erp.lifecycleState !== 'completed' && l.erp.flag) {
+      footerActions.push(`<button class="pill-btn ghost" onclick="startErpManualAction('${esc(l.id)}')">${icon('pres')}<span>Начать в ERP</span></button>`);
+    }
+    // Recoverable split-brain: show "Закрыть в ERP" on ERP-only OR CRM-closed/canceled lessons where ERP is still open
+    if (l.erp && l.erp.lifecycleState !== 'completed' && !l.erp.endAt && l.erp.detail?.selfServiceAllowed !== false && (!l.crm || l.status === '2' || l.status === '3')) {
       const canCloseNow = l.erp.flag || l.date < getTodayISO() || nowMin >= l.startMin;
       if (canCloseNow) {
         footerActions.push(`<button class="pill-btn white" onclick="closeErpOnlyLesson('${esc(l.id)}')">${icon('check')}<span>Закрыть в ERP</span></button>`);
@@ -1601,6 +1618,10 @@
     let histHtml = '';
     if (hist === 'loading') {
       histHtml = `<div class="kk-history"><div class="kk-history-title">Загрузка уже начисленных КК из ERP…</div></div>`;
+    } else if (hist === 'error') {
+      histHtml = `<div class="kk-history"><div class="kk-history-row"><span style="color:var(--ink-muted);">Не удалось загрузить историю КК из ERP</span><button class="pill-btn ghost" type="button" style="padding:4px 10px;font-size:12px;" onclick="retryLoadKkHistory('${esc(l.id)}','${esc(st.cid)}')">Повторить</button></div></div>`;
+    } else if (Array.isArray(hist) && hist.length === 0) {
+      histHtml = `<div class="kk-history"><div class="kk-history-title">За этот урок в ERP ещё нет начислений</div></div>`;
     } else if (Array.isArray(hist) && hist.length > 0) {
       histHtml = `<div class="kk-history"><div class="kk-history-title">Уже начислено в ERP (${hist.length}):</div>${hist.map((c) => {
         const label = c.reason || c.comment || c.title || c.type || 'Начисление';
@@ -1630,13 +1651,13 @@
         ${KK_ITEMS_MAIN.map(itemRow).join('')}
         ${kkShowMore ? KK_ITEMS_MORE.map(itemRow).join('') : ''}
       </div>
+      ${histHtml}
       <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-top:12px;">
         <button class="pill-btn ghost" type="button" onclick="toggleKkMore('${esc(l.id)}','${esc(st.cid)}')">
           ${kkShowMore ? 'Скрыть дополнительные' : 'Отобразить весь список'}
         </button>
         <button class="pill-btn white" type="button" onclick="saveKkToErp('${esc(l.id)}','${esc(st.cid)}')">Сохранить КК</button>
       </div>
-      ${histHtml}
     `;
   }
 
@@ -2046,11 +2067,16 @@
       if (res.scriptVersion) installedVersion = res.scriptVersion;
       buildLessonsAndWarnings(res);
       renderAll();
+      // Refresh any open lesson modal against newly fetched data
+      modalStack.forEach((m) => {
+        if (m.id.startsWith('lesson-')) rerenderExpandedLesson(m.id.slice('lesson-'.length));
+      });
+      checkAutoStartErp();
     });
   }
 
   window.addEventListener('message', (event) => {
-    if (event.origin !== window.location.origin && event.origin !== 'null') return;
+    if (event.origin !== window.location.origin) return;
     if (!event.data || event.data.source !== 'KVANT_BRIDGE') return;
     const msg = event.data;
 
@@ -2158,10 +2184,11 @@
       if (!l || !st || pendingActions.has(`kk-${cid}`)) return;
       const sd = getStudentDraft(l, st);
       const f = sd.kkForm;
+      const legacyHw = (!f.homeWork1 && !f.homeWork2 && !f.homeWork3 && Number(f.homeWork || 0)) || 0;
       const payloadForm = {
-        homeWork1: f.homeWork1 ? 1 : 0,
-        homeWork2: f.homeWork2 ? 1 : 0,
-        homeWork3: f.homeWork3 ? 1 : 0,
+        homeWork1: (f.homeWork1 || legacyHw === 1 || legacyHw === 4 || legacyHw === 6) ? 1 : 0,
+        homeWork2: (f.homeWork2 || legacyHw === 2 || legacyHw === 5 || legacyHw === 6) ? 1 : 0,
+        homeWork3: (f.homeWork3 || legacyHw >= 3) ? 1 : 0,
         debtLesson: f.debtLesson ? 1 : 0,
         selfTask: Number(f.counters.selfTask || 0),
         additionalTask: Number(f.counters.additionalTask || 0),
@@ -2183,6 +2210,7 @@
             persistStore();
             showToast('Кодкоины сохранены в ERP');
             popModal();
+            rerenderExpandedLesson(lessonId);
             fetchToday();
             return;
           }
@@ -2196,6 +2224,64 @@
       persistStore();
       showToast('Кодкоины сохранены локально (нет привязки к ERP)');
       popModal();
+    },
+    retryLoadKkHistory: (lessonId, cid) => {
+      const l = lessons.find((x) => x.id === lessonId);
+      const st = l?.students.find((s) => s.cid === cid);
+      if (!l || !st || !st.erpUserId || !st.erpJournalId) return;
+      const cacheKey = `${st.erpUserId}:${st.erpJournalId}`;
+      kkHistoryCache[cacheKey] = 'loading';
+      refreshTopModal(`kk-${cid}`, (p) => { p.innerHTML = buildKkHtml(l, st); });
+      callBridge('ERP_LIST_COINS', { userId: st.erpUserId, journalId: st.erpJournalId }).then((res) => {
+        if (res?.ok && res.data) {
+          const arr = Array.isArray(res.data) ? res.data : (Array.isArray(res.data.data) ? res.data.data : (Array.isArray(res.data.coins) ? res.data.coins : []));
+          kkHistoryCache[cacheKey] = arr;
+        } else {
+          kkHistoryCache[cacheKey] = 'error';
+        }
+        refreshTopModal(`kk-${cid}`, (p) => { p.innerHTML = buildKkHtml(l, st); });
+      });
+    },
+    startErpManualAction: async (lessonId) => {
+      const l = lessons.find((x) => x.id === lessonId);
+      if (!l?.erp || pendingActions.has(`erpstart-${lessonId}`)) return;
+      pendingActions.add(`erpstart-${lessonId}`);
+      try {
+        const res = await callBridge('ERP_START', { scheduleId: l.erp.scheduleId });
+        if (!res?.ok) { showToast(`Не удалось начать в ERP: ${res?.error || 'ошибка'}`); return; }
+        l.erp.startAt = new Date().toISOString();
+        const rawErp = (lastPayload?.erpStudy?.data?.data || []).find((e) => String(e.scheduleId || e.id) === l.erp.scheduleId);
+        if (rawErp) rawErp.start_at = l.erp.startAt;
+        showToast('Урок начат в ERP');
+        rerenderExpandedLesson(lessonId);
+        fetchToday();
+      } finally {
+        pendingActions.delete(`erpstart-${lessonId}`);
+      }
+    },
+    saveConductedCrmAction: async (lessonId) => {
+      const l = lessons.find((x) => x.id === lessonId);
+      if (!l?.crm || pendingActions.has(`savecrm-${lessonId}`)) return;
+      pendingActions.add(`savecrm-${lessonId}`);
+      try {
+        const draft = getDraft(lessonId);
+        const studentsMap = {};
+        l.students.filter((st) => st.inCrm).forEach((st) => {
+          const sd = getStudentDraft(l, st);
+          studentsMap[st.cid] = { present: sd.present, reasonId: sd.reasonId, studentNote: sd.studentNote };
+        });
+        const topicToSend = draft.topicOverride || (l.title !== 'Неизвестно' ? l.title : '');
+        const videoToSend = (draft.videoUrl ?? l.crm?.videoUrl ?? '').trim();
+        const res = await callBridge('CRM_CONDUCT', {
+          lessonId: l.crm.crmId,
+          data: { note: draft.note, topic: topicToSend, videoUrl: videoToSend, students: studentsMap }
+        });
+        if (!res?.ok) { showToast(`Не удалось сохранить в CRM: ${res?.error || 'ошибка'}`); return; }
+        showToast('Изменения сохранены в CRM');
+        fetchToday();
+      } finally {
+        pendingActions.delete(`savecrm-${lessonId}`);
+      }
     },
     deleteErpCoin: (lessonId, cid, coinId) => {
       const l = lessons.find((x) => x.id === lessonId);
@@ -2481,6 +2567,26 @@
               scheduleId: l.erp.scheduleId,
               lessonCommunicationsEnabled: Boolean(l.erp.detail?.lessonCommunicationsEnabled)
             });
+            if (res?.needsForce) {
+              openConfirmModal({
+                title: 'Принудительное закрытие ERP',
+                text: 'ERP просит подтвердить принудительное завершение (код 449). Закрыть принудительно?',
+                confirmLabel: 'Закрыть принудительно',
+                cancelLabel: 'Отмена',
+                onConfirm: async () => {
+                  const r2 = await callBridge('ERP_FINISH', {
+                    scheduleId: l.erp.scheduleId,
+                    lessonCommunicationsEnabled: Boolean(l.erp.detail?.lessonCommunicationsEnabled),
+                    force: true
+                  });
+                  if (!r2?.ok) { showToast(`Не удалось закрыть в ERP: ${r2?.error || 'ошибка'}`); return; }
+                  showToast('Урок закрыт в ERP');
+                  popModal();
+                  fetchToday();
+                }
+              });
+              return;
+            }
             if (!res?.ok) { showToast(`Не удалось закрыть в ERP: ${res?.error || 'ошибка'}`); return; }
             showToast('Урок закрыт в ERP');
             popModal();
@@ -2650,6 +2756,8 @@
       if (res?.ok) {
         autoStartAttempted.add(sid);
         l.erp.startAt = new Date().toISOString();
+        const rawErp = (lastPayload?.erpStudy?.data?.data || []).find((e) => String(e.scheduleId || e.id) === sid);
+        if (rawErp) rawErp.start_at = l.erp.startAt;
         showToast(`Урок ${l.entityName} начат в ERP`);
       } else if (res?.status === 400 || res?.status === 422) {
         autoStartAttempted.add(sid);
