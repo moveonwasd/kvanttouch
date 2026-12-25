@@ -974,9 +974,9 @@
     const items = [];
 
     if (bridgeChecked && !bridgeConnected) {
-      items.push(`<div class="system-notice" style="justify-content:space-between;flex-wrap:wrap;"><a href="kvanttouch.user.js" style="display:inline-flex;align-items:center;gap:10px;color:inherit;text-decoration:none;">${icon('hex-alert')}<span>У вас <strong>не установлен скрипт</strong>. <strong>Нажмите здесь</strong>, чтобы установить его.</span></a><button class="pill-btn" type="button" style="background:var(--ink-dark);color:var(--accent-yellow);padding:6px 14px;font-size:13px;" onclick="location.reload()">Попробовать ещё раз</button></div>`);
+      items.push(`<div class="system-notice" style="justify-content:space-between;flex-wrap:wrap;"><span style="display:inline-flex;align-items:center;gap:10px;">${icon('hex-alert')}<span>У вас <strong>не установлен скрипт</strong>.</span></span><a href="kvanttouch.user.js" class="pill-btn" style="background:var(--ink-dark);color:var(--accent-yellow);padding:7px 16px;font-size:13.5px;text-decoration:none;">Установить скрипт</a></div>`);
     } else if (bridgeConnected && compareSemver(installedVersion || '0.0.0', REQUIRED_SCRIPT_VERSION) < 0) {
-      items.push(`<div class="system-notice" style="justify-content:space-between;flex-wrap:wrap;"><a href="kvanttouch.user.js" style="display:inline-flex;align-items:center;gap:10px;color:inherit;text-decoration:none;">${icon('hex-alert')}<span>У вас <strong>устарел скрипт</strong> (${esc(installedVersion)} → ${REQUIRED_SCRIPT_VERSION}). <strong>Нажмите здесь</strong>, чтобы обновить.</span></a><button class="pill-btn" type="button" style="background:var(--ink-dark);color:var(--accent-yellow);padding:6px 14px;font-size:13px;" onclick="location.reload()">Попробовать ещё раз</button></div>`);
+      items.push(`<div class="system-notice" style="justify-content:space-between;flex-wrap:wrap;"><span style="display:inline-flex;align-items:center;gap:10px;">${icon('hex-alert')}<span>У вас <strong>устарел скрипт</strong> (${esc(installedVersion)} → ${REQUIRED_SCRIPT_VERSION}).</span></span><a href="kvanttouch.user.js" class="pill-btn" style="background:var(--ink-dark);color:var(--accent-yellow);padding:7px 16px;font-size:13.5px;text-decoration:none;">Обновить скрипт</a></div>`);
     }
 
     if (lastPayload) {
@@ -1048,7 +1048,7 @@
       return;
     }
     if (!bridgeConnected || compareSemver(installedVersion || '0.0.0', REQUIRED_SCRIPT_VERSION) < 0) {
-      container.innerHTML = '';
+      container.innerHTML = `<div class="empty-state" style="padding:36px 20px;"><button class="pill-btn ghost" type="button" onclick="location.reload()">Попробовать ещё раз</button></div>`;
       return;
     }
     if (!lessons.length) {
