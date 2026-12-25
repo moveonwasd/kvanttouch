@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         ((квантtouch))
 // @namespace    https://moveonwasd.github.io/kvanttouch/
-// @version      2.2.1
+// @version      2.2.2
 // @description  Мост для синхронизации AlfaCRM, ERP Квантастика, Контур.Толк и Битрикс24 в едином интерфейсе ((квантtouch))
 // @author       Kvantastica
 // @updateURL    https://moveonwasd.github.io/kvanttouch/kvanttouch.user.js
@@ -30,7 +30,7 @@
     'use strict';
 
     const host = window.location.hostname;
-    const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info.script) ? GM_info.script.version : '2.2.1';
+    const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info.script) ? GM_info.script.version : '2.2.2';
     const STORE_KEY = 'kvant_touch_store_v2';
 
     const CRM_BASE = 'https://codeclassonline.s20.online';
@@ -1178,7 +1178,9 @@
                 try { sessionStorage.removeItem('kvant_grab_req'); } catch (e) {}
                 GM_setValue('kvant_talk_rec_v2', { reqId, ...res });
                 body.textContent = res.ok ? 'Ссылка получена! Возвращаемся…' : (res.error || 'Не удалось получить ссылку');
-                setTimeout(() => { try { window.close(); } catch (e) {} }, 900);
+                if (res.ok) {
+                    setTimeout(() => { try { window.close(); } catch (e) {} }, 900);
+                }
             };
 
             const findElByText = (sel, re) => Array.from(document.querySelectorAll(sel)).find((el) => {
