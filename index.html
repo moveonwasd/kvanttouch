@@ -6,14 +6,14 @@
   <title>((квантtouch))</title>
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@phosphor-icons/web@2.1.1/src/fill/style.css">
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@phosphor-icons/web@2.1.1/src/bold/style.css">
-  <link rel="stylesheet" href="./styles.css?v=2.2.2">
+  <link rel="stylesheet" href="./styles.css?v=2.2.3g">
 </head>
 <body>
 
   <main class="app-shell">
     <!-- Top Logo -->
     <header class="app-header content-inset">
-      <div class="brand-logo" aria-label="квантtouch">
+      <div class="brand-logo" role="img" aria-label="квантtouch">
         <span class="p-out">(</span>
         <span class="p-in">(</span>
         <span class="word">квант<strong>touch</strong></span>
@@ -49,7 +49,7 @@
         <span id="date-label">сегодня</span>
         <i class="ph-bold ph-caret-down icon icon-inline" aria-hidden="true"></i>
       </button>
-      <input id="date-picker" type="date" class="date-picker-hidden" onchange="onDateChange(this.value)">
+      <input id="date-picker" type="date" class="date-picker-hidden" tabindex="-1" aria-hidden="true" onchange="onDateChange(this.value)">
     </div>
 
     <!-- Blocking / System Yellow Notices (always visible regardless of lessons) -->
@@ -62,6 +62,6 @@
   <!-- Stacked Blurred Modals Root -->
   <div id="modal-root"></div>
 
-  <script src="./app.js?v=2.2.3f"></script>
+  <script src="./app.js?v=2.2.3g"></script>
 </body>
 </html>
