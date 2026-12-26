@@ -1495,7 +1495,7 @@
         ${icon('pencil', 'action')}
         <h2 class="modal-title">${esc(title)}</h2>
       </div>
-      <div style="margin-bottom:18px;">
+      <div style="margin-bottom:22px;">
         ${label ? `<label class="field-label">${esc(label)}</label>` : ''}
         <textarea class="kv-textarea" data-dialog-input placeholder="${esc(placeholder)}">${esc(defaultValue)}</textarea>
       </div>
