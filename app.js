@@ -1495,8 +1495,8 @@
         ${icon('pencil', 'action')}
         <h2 class="modal-title">${esc(title)}</h2>
       </div>
-      <div style="margin-bottom:22px;">
-        ${label ? `<label class="field-label">${esc(label)}</label>` : ''}
+      <div style="margin-bottom:24px;">
+        ${label ? `<label class="field-label" style="margin-bottom:16px;">${esc(label)}</label>` : ''}
         <textarea class="kv-textarea" data-dialog-input placeholder="${esc(placeholder)}">${esc(defaultValue)}</textarea>
       </div>
       <div style="display:flex;justify-content:flex-end;gap:10px;flex-wrap:wrap;">
@@ -2914,13 +2914,15 @@
       const willCloseErp = erpCanClose && (Boolean(l.erp.flag) || l.date < getTodayISO() || nowMin >= l.startMin);
       const presentCount = l.students.filter((st) => st.inCrm && getStudentDraft(l, st).present).length;
       const extraWarn = presentCount > 0 ? ` Внимание: отмечено присутствующих: ${presentCount}.` : '';
+      const draft = getDraft(lessonId);
+      const existingNote = (draft.note !== undefined && draft.note !== null ? draft.note : (l.crm?.note || '')).trim();
       openPromptModal({
         title: 'Отмена урока',
         label: (willCloseErp
-          ? 'Причина отмены (запишется в CRM). Урок также закроется в ERP — это необратимо.'
+          ? 'Причина отмены (запишется в CRM). В ERP урок закроется автоматически.'
           : 'Причина отмены (запишется в комментарий CRM).') + extraWarn,
         placeholder: 'Например: ученик заболел / перенос по просьбе родителя',
-        defaultValue: '',
+        defaultValue: existingNote,
         confirmLabel: willCloseErp ? 'Отменить и закрыть в ERP' : 'Отменить урок',
         onConfirm: async (note) => {
           pendingActions.add(`cancel-${lessonId}`);
