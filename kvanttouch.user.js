@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         ((квантtouch))
 // @namespace    https://moveonwasd.github.io/kvanttouch/
-// @version      2.3.2
+// @version      2.3.3
 // @description  Мост для синхронизации AlfaCRM, ERP Квантастика, Контур.Толк и Битрикс24 в едином интерфейсе ((квантtouch))
 // @author       Kvantastica
 // @updateURL    https://moveonwasd.github.io/kvanttouch/kvanttouch.user.js
@@ -31,7 +31,7 @@
     'use strict';
 
     const host = window.location.hostname;
-    const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info.script) ? GM_info.script.version : '2.3.2';
+    const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info.script) ? GM_info.script.version : '2.3.3';
     const STORE_KEY = 'kvant_touch_store_v2';
 
     const CRM_BASE = 'https://codeclassonline.s20.online';
@@ -970,7 +970,8 @@
                     settled = true;
                     if (lid !== null) { try { GM_removeValueChangeListener(lid); } catch (e) {} }
                     if (timer) clearTimeout(timer);
-                    if (bgTab && typeof bgTab.close === 'function') { try { bgTab.close(); } catch (e) {} }
+                    if (result?.ok && bgTab && typeof bgTab.close === 'function') { try { bgTab.close(); } catch (e) {} }
+                    if (!result?.ok) console.warn('[kvanttouch] GRAB_TALK_REC failed:', result);
                     send('ACTION_RESULT', result, requestId);
                 };
                 lid = GM_addValueChangeListener('kvant_talk_rec_v2', (name, oldVal, newVal) => {
