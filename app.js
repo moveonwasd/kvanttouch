@@ -2366,7 +2366,7 @@
           <option value="" ${!d.student ? 'selected' : ''}>Выберите ученика</option>
           ${studentNames.map((s) => `<option value="${esc(s)}" ${d.student === s ? 'selected' : ''}>${esc(s)}</option>`).join('')}
         </select>` : ''}
-        ${meta.fixedChat ? `<div class="new-ticket-chat-pill">Чат: ${esc(
+        ${meta.fixedChat ? `<div class="new-ticket-chat-pill">${esc(
           (isZeroLessonText(d.group) || isZeroLessonText(d.text) || isZeroLessonText(matchedLesson?.title) || isZeroLessonText(matchedLesson?.erp?.lessonTitle))
             ? 'Поддержка: новые клиенты + нулевые уроки'
             : 'Поддержка: педагоги и админы'
@@ -3101,7 +3101,7 @@
           <h2 class="modal-title">${absent.length === 0 ? 'Нет отсутствующих — отправить?' : 'Отправить список отсутствующих?'}</h2>
         </div>
         <div class="new-ticket-fields" style="margin-bottom:12px;">
-          <div class="new-ticket-chat-pill">Чат: «${esc(chatName)}»</div>
+          <div class="new-ticket-chat-pill">${esc(chatName)}</div>
         </div>
         <div style="position:relative;margin-bottom:20px;">
           <textarea id="absent-msg-text" class="kv-textarea" aria-label="Текст сообщения" style="min-height:115px;padding-right:48px;" readonly>${esc(text)}</textarea>
