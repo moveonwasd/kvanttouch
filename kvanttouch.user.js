@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         ((квантtouch))
 // @namespace    https://moveonwasd.github.io/kvanttouch/
-// @version      2.6.2
+// @version      2.6.3
 // @description  Мост для синхронизации AlfaCRM, ERP Квантастика, Контур.Толк и Битрикс24 в едином интерфейсе ((квантtouch))
 // @author       Kvantastica
 // @updateURL    https://moveonwasd.github.io/kvanttouch/kvanttouch.user.js
@@ -31,7 +31,7 @@
     'use strict';
 
     const host = window.location.hostname;
-    const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info.script) ? GM_info.script.version : '2.6.2';
+    const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info.script) ? GM_info.script.version : '2.6.3';
     const STORE_KEY = 'kvant_touch_store_v2';
 
     const CRM_BASE = 'https://codeclassonline.s20.online';
@@ -1031,39 +1031,44 @@
                     send('ACTION_RESULT', { ok: true, url: recUrl, accessUpdated: false }, requestId);
                     return;
                 }
+                const minimalUsers = (cur.data?.userAccesses || []).map((u) => ({
+                    userKey: u.user?.key || u.userKey,
+                    roleId: u.roleId
+                })).filter((u) => u.userKey);
                 const trySpecs = [
-                    { method: 'PATCH', body: { linkAccess: { scope: 'global' } } },
-                    { method: 'PATCH', body: { access: { linkAccess: { scope: 'global' } } } },
-                    { method: 'PATCH', body: { scope: 'global' } },
-                    { method: 'PATCH', body: { linkAccess: { scope: 'global' }, userAccesses: cur.data?.userAccesses || [] } },
-                    { method: 'PATCH', body: [{ op: 'replace', path: '/linkAccess', value: { scope: 'global' } }], ct: 'application/json-patch+json' },
-                    { method: 'PUT', body: { linkAccess: { scope: 'global' }, userAccesses: cur.data?.userAccesses || [] } }
+                    { name: 'linkAccess', url: accessUrl, method: 'PATCH', body: { linkAccess: { scope: 'global' } } },
+                    { name: 'linkAccess+minUsers', url: accessUrl, method: 'PATCH', body: { linkAccess: { scope: 'global' }, userAccesses: minimalUsers } },
+                    { name: 'linkAccess+patchAdd', url: accessUrl, method: 'PATCH', body: [{ op: 'add', path: '/linkAccess/scope', value: 'global' }], ct: 'application/json-patch+json' },
+                    { name: 'linkAccess+patchReplace', url: accessUrl, method: 'PATCH', body: [{ op: 'replace', path: '/linkAccess', value: { scope: 'global' } }], ct: 'application/json-patch+json' },
+                    { name: 'linkAccessScope', url: accessUrl, method: 'PATCH', body: { linkAccessScope: 'global' } },
+                    { name: 'access.link', url: `${accessUrl}/link`, method: 'PUT', body: { scope: 'global' } },
+                    { name: 'linkAccess.global.roles', url: accessUrl, method: 'PATCH', body: { linkAccess: { scope: 'global', roleId: 'viewer' } } }
                 ];
-                let lastErr = '';
+                let firstErr = '';
                 for (const spec of trySpecs) {
                     const patchRes = await gmRequest({
                         method: spec.method,
-                        url: accessUrl,
+                        url: spec.url,
                         headers: { 'Content-Type': spec.ct || 'application/json', 'Accept': 'application/json' },
                         data: JSON.stringify(spec.body)
                     });
-                    console.log('[kvanttouch] ktalk access try:', spec.method, Object.keys(spec.body), 'status=', patchRes.status, 'ok=', patchRes.ok, 'err=', patchRes.error);
+                    console.log('[kvanttouch] ktalk access try:', spec.name, 'status=', patchRes.status, 'ok=', patchRes.ok, 'err=', patchRes.error || '');
                     if (patchRes.authRequired || patchRes.status === 401 || patchRes.status === 403) {
                         send('ACTION_RESULT', { ok: false, authRequired: true, url: recUrl, error: 'Не выполнен вход в Контур.Толк' }, requestId);
                         return;
                     }
                     if (patchRes.ok || patchRes.status === 200 || patchRes.status === 204) {
                         const verify = await getAccess();
-                        console.log('[kvanttouch] ktalk access verify:', verify.status, verify.data?.linkAccess);
+                        console.log('[kvanttouch] ktalk access verify:', spec.name, verify.status, verify.data?.linkAccess);
                         if (verify.ok && verify.data?.linkAccess?.scope === 'global') {
                             send('ACTION_RESULT', { ok: true, url: recUrl, accessUpdated: true }, requestId);
                             return;
                         }
-                    } else {
-                        lastErr = patchRes.error || `HTTP ${patchRes.status}`;
+                    } else if (!firstErr) {
+                        firstErr = `${spec.name}: ${patchRes.error || `HTTP ${patchRes.status}`}`;
                     }
                 }
-                send('ACTION_RESULT', { ok: false, url: recUrl, error: lastErr ? `Не удалось открыть доступ (${lastErr})` : 'Не удалось автоматически открыть доступ к записи — откройте его вручную в Толке' }, requestId);
+                send('ACTION_RESULT', { ok: false, url: recUrl, error: firstErr ? `Не удалось открыть доступ (${firstErr})` : 'Не удалось автоматически открыть доступ к записи — откройте его вручную в Толке' }, requestId);
             } else if (type === 'GRAB_TALK_REC') {
                 let talkOrigin = 'https://kvantastica.ktalk.ru';
                 try {
