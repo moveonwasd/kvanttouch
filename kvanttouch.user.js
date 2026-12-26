@@ -934,7 +934,12 @@
                 GM_setValue(STORE_KEY, payload);
                 send('STORE_SAVED', { ok: true }, requestId);
             } else if (type === 'FETCH_TODAY') {
-                send('TODAY_DATA', await fetchScheduleData(payload?.date, payload?.horizonDays), requestId);
+                try {
+                    send('TODAY_DATA', await fetchScheduleData(payload?.date, payload?.horizonDays), requestId);
+                } catch (err) {
+                    console.error('[kvanttouch] FETCH_TODAY failed:', err);
+                    send('TODAY_DATA', { ok: false, error: `Ошибка скрипта: ${err?.message || err}` }, requestId);
+                }
             } else if (type === 'FETCH_LESSON_LIVE') {
                 send('ACTION_RESULT', await fetchLessonLiveState(payload), requestId);
             } else if (type === 'CRM_CONDUCT') {
