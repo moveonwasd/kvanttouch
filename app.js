@@ -1,14 +1,14 @@
 /* ============================================================================
-   ((квантtouch)) v2.0 — Core Controller
+   ((квантtouch)) v2.4.0 — Core Controller
    ============================================================================ */
 
 (() => {
   'use strict';
 
-  const REQUIRED_SCRIPT_VERSION = '2.3.3';
+  const REQUIRED_SCRIPT_VERSION = '2.4.0';
   const B24_CHAT_SUPPORT = 'chat2915753'; // Поддержка: педагоги и админы
   const B24_CHAT_ZERO = 'chat2916055';    // Поддержка: новые клиенты + нулевые уроки
-  const isZeroLessonText = (s) => /нулев|(?:\b0\s*(?:-?[йы]|урок)|урок\s*0\b)/i.test(String(s || ''));
+  const isZeroLessonText = (s) => /нулев|(?<![\p{L}\p{N}])0\s*(?:-?[йы]|урок)|урок\s*0(?![\p{L}\p{N}])/iu.test(String(s || ''));
   const LS_BACKUP_KEY = 'kvant_touch_store_v2_backup';
   const CACHE_RETENTION_MS = 65 * 24 * 60 * 60 * 1000;   // ~2+ months unused
   const EMPTY_DRAFT_TTL_MS = 7 * 24 * 60 * 60 * 1000;    // empty untouched drafts
@@ -24,8 +24,10 @@
   ];
 
   const COURSE_RULES = [
+    { pattern: 'High Online Expert', code: 'EXPERT' },
     { pattern: 'High Expert', code: 'EXPERT' },
     { pattern: 'Expert.', code: 'EXPERT' },
+    { pattern: 'High Online Super', code: 'SUPER' },
     { pattern: 'High Super', code: 'SUPER' },
     { pattern: 'Super.', code: 'SUPER' },
     { pattern: 'High Online', code: 'HIGH' },
@@ -433,14 +435,51 @@
     return changed;
   }
 
+  let persistDebounceTimer = null;
+  let pendingPersistBadge = null;
+
+  function flushPersistStore() {
+    if (!persistDebounceTimer) return;
+    clearTimeout(persistDebounceTimer);
+    persistDebounceTimer = null;
+    const badge = pendingPersistBadge;
+    pendingPersistBadge = null;
+    persistStore(badge);
+  }
+
+  function schedulePersistStore(saveBadgeEl, delayMs = 350) {
+    if (saveBadgeEl) pendingPersistBadge = saveBadgeEl;
+    clearTimeout(persistDebounceTimer);
+    persistDebounceTimer = setTimeout(() => {
+      persistDebounceTimer = null;
+      const badge = pendingPersistBadge;
+      pendingPersistBadge = null;
+      persistStore(badge);
+    }, delayMs);
+  }
+
+  window.addEventListener('beforeunload', flushPersistStore);
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden') flushPersistStore();
+  });
+
   function persistStore(saveBadgeEl) {
+    if (persistDebounceTimer) {
+      clearTimeout(persistDebounceTimer);
+      persistDebounceTimer = null;
+      pendingPersistBadge = null;
+    }
     pruneStaleCache(false);
     try {
       localStorage.setItem(LS_BACKUP_KEY, JSON.stringify(store));
     } catch (e) {
       // Storage quota fallback: force a cleanup pass and retry once
       pruneStaleCache(true);
-      try { localStorage.setItem(LS_BACKUP_KEY, JSON.stringify(store)); } catch (e2) {}
+      try {
+        localStorage.setItem(LS_BACKUP_KEY, JSON.stringify(store));
+      } catch (e2) {
+        console.warn('[kvanttouch] localStorage quota exceeded even after prune', e2);
+      }
     }
     if (bridgeConnected) {
       window.postMessage({ source: 'KVANT_UI', type: 'STORE_SAVE', payload: store }, window.location.origin);
@@ -1296,8 +1335,13 @@
       return;
     }
     if (!lessons.length) {
-      container.innerHTML = lastLoadError
-        ? `<div class="empty-state" style="display:flex;flex-direction:column;align-items:center;gap:14px;"><span>${esc(lastLoadError)}</span><button class="pill-btn ghost" type="button" onclick="fetchToday()">Попробовать ещё раз</button></div>`
+      const crmFailed = lastPayload?.crm && lastPayload.crm.ok === false;
+      const erpFailed = lastPayload?.erpStudy && lastPayload.erpStudy.ok === false;
+      const outageMsg = lastLoadError || (crmFailed && erpFailed
+        ? 'Не удалось загрузить расписание из AlfaCRM и ERP'
+        : (crmFailed ? 'Не удалось загрузить расписание из AlfaCRM' : (erpFailed ? 'Не удалось загрузить расписание из ERP' : '')));
+      container.innerHTML = outageMsg
+        ? `<div class="empty-state" style="display:flex;flex-direction:column;align-items:center;gap:14px;"><span>${esc(outageMsg)}</span><button class="pill-btn ghost" type="button" onclick="fetchToday()">Попробовать ещё раз</button></div>`
         : `<div class="empty-state">На этот день нет уроков!</div>`;
       return;
     }
@@ -1508,7 +1552,11 @@
     const { lessonId, cid } = snapshot;
     const l = lessons.find((x) => x.id === lessonId);
     const st = l?.students.find((s) => s.cid === cid);
-    if (!l || !st || pendingActions.has(`kk-${cid}`)) return;
+    if (!l || !st) return;
+    if (pendingActions.has(`kk-${cid}`)) {
+      showToast('Предыдущее сохранение кодкоинов ещё выполняется — попробуйте через пару секунд');
+      return;
+    }
     if (!hasKkPayloadChanges(snapshot)) return;
     if (!st.erpUserId || !st.erpJournalId) {
       showToast('Нет привязки ученика к ERP');
@@ -1728,9 +1776,11 @@
     if (!bridgeConnected) return;
     const l = lessons.find((x) => x.id === lessonId);
     if (!l) return;
+    const mySeq = fetchSeq;
+    const reqDate = selectedDate;
     const ind = document.getElementById('lesson-save-ind');
     if (ind) {
-      ind.textContent = 'Синхронизация…';
+      ind.textContent = 'Обновление…';
       ind.classList.add('visible');
     }
 
@@ -1739,6 +1789,7 @@
       status: l.status,
       scheduleId: l.erp?.scheduleId || null
     });
+    if (mySeq !== fetchSeq || reqDate !== selectedDate) return;
     if (!res?.ok) {
       if (ind) {
         ind.textContent = 'Сохранено';
@@ -1755,7 +1806,7 @@
       changed = true;
     }
 
-    // For closed lessons (conducted or canceled), CRM is authoritative for note/topic/attendance
+    // For closed lessons (conducted or canceled), CRM is authoritative for note/topic/videoUrl/attendance
     if (res.crm) {
       const draft = getDraft(l.id);
       const isClosed = l.status === '3' || l.status === '2';
@@ -1767,6 +1818,7 @@
         if (isClosed || !draft.note) {
           if (draft.note !== res.crm.note) {
             draft.note = res.crm.note;
+            draft.updatedAt = Date.now();
             draftChanged = true;
           }
         }
@@ -1780,6 +1832,7 @@
         if (rawCrm) rawCrm.topic = liveCustomTopic;
         if (draft.topicOverride) {
           draft.topicOverride = '';
+          draft.updatedAt = Date.now();
           draftChanged = true;
         }
       } else if (res.crm.topic && isCustomCrmTopic(res.crm.topic, l.erp)) {
@@ -1790,23 +1843,34 @@
       if (res.crm.videoUrl) {
         if (l.crm) l.crm.videoUrl = res.crm.videoUrl;
         if (rawCrm) rawCrm.videoUrl = res.crm.videoUrl;
+        if (isClosed && draft.videoUrl !== res.crm.videoUrl) {
+          draft.videoUrl = res.crm.videoUrl;
+          draft.updatedAt = Date.now();
+          draftChanged = true;
+        }
       } else if (isClosed) {
         if (l.crm) l.crm.videoUrl = '';
         if (rawCrm) rawCrm.videoUrl = '';
+        if (draft.videoUrl) {
+          draft.videoUrl = '';
+          draft.updatedAt = Date.now();
+          draftChanged = true;
+        }
       }
-
-      if (draftChanged) persistStore();
 
       Object.entries(res.crm.students || {}).forEach(([cid, sInfo]) => {
         const st = l.students.find((x) => x.cid === cid);
         if (!st) return;
         const sd = getStudentDraft(l, st);
         if (isConducted) {
-          sd.present = Boolean(sInfo.present);
-          if (sInfo.reasonId) sd.reasonId = String(sInfo.reasonId);
-          if (typeof sInfo.studentNote === 'string') sd.studentNote = sInfo.studentNote;
+          const nextPresent = Boolean(sInfo.present);
+          if (sd.present !== nextPresent) { sd.present = nextPresent; draftChanged = true; }
+          if (sInfo.reasonId && sd.reasonId !== String(sInfo.reasonId)) { sd.reasonId = String(sInfo.reasonId); draftChanged = true; }
+          if (typeof sInfo.studentNote === 'string' && sd.studentNote !== sInfo.studentNote) { sd.studentNote = sInfo.studentNote; draftChanged = true; }
         }
       });
+
+      if (draftChanged) persistStore();
       changed = true;
     }
 
@@ -1816,7 +1880,9 @@
         renderAll();
       }
       const stillOpen = modalStack.some((m) => m.id === `lesson-${lessonId}`);
-      if (stillOpen) rerenderExpandedLesson(lessonId);
+      const activeTag = document.activeElement?.tagName;
+      const userTyping = activeTag === 'INPUT' || activeTag === 'TEXTAREA' || activeTag === 'SELECT';
+      if (stillOpen && !userTyping) rerenderExpandedLesson(lessonId);
     } else if (ind) {
       ind.textContent = 'Сохранено';
     }
@@ -1830,10 +1896,17 @@
       let dirty = false;
       if (typeof l.crm.note === 'string' && d.note !== l.crm.note) {
         d.note = l.crm.note;
+        d.updatedAt = Date.now();
         dirty = true;
       }
       if (d.topicOverride) {
         d.topicOverride = '';
+        d.updatedAt = Date.now();
+        dirty = true;
+      }
+      if (!l.crm.videoUrl && d.videoUrl) {
+        d.videoUrl = '';
+        d.updatedAt = Date.now();
         dirty = true;
       }
       if (dirty) persistStore();
@@ -1874,7 +1947,7 @@
       const kkSum = baseLessonCoins + kkDraft;
       const balChip = st.balance != null
         ? (st.balance <= 0
-          ? `<button class="warn-badge normal" type="button" onclick="openNewTicketModal({type:'no_lessons',group:'${esc(l.entityName)}',student:'${esc(st.name)}'})">${icon('tri-alert')}<span>${st.balance} ост.</span></button>`
+          ? `<button class="warn-badge normal" type="button" data-ticket-no-lessons data-group="${esc(l.entityName)}" data-student="${esc(st.name)}">${icon('tri-alert')}<span>${st.balance} ост.</span></button>`
           : `<span class="meta-chip">${st.balance} ост.</span>`)
         : '';
       const streakChip = st.streak > 0 ? `<span class="meta-chip">${icon('flame')}<span>${st.streak}</span></span>` : '';
@@ -1905,7 +1978,7 @@
           </div>
 
           ${st.inCrm ? `
-            <select class="reason-select ${sd.reasonId === '1' && !sd.present ? 'highlight' : ''} ${sd.present ? 'is-hidden' : ''}" ${reasonDisabled ? 'disabled' : ''} onchange="updateStudentReason('${esc(l.id)}','${esc(st.cid)}',this.value)">
+            <select class="reason-select ${sd.reasonId === '1' && !sd.present ? 'highlight' : ''} ${sd.present ? 'is-hidden' : ''}" aria-label="Причина отсутствия ${esc(st.name)}" ${reasonDisabled ? 'disabled' : ''} onchange="updateStudentReason('${esc(l.id)}','${esc(st.cid)}',this.value)">
               ${st.paused ? `<option value="${esc(sd.reasonId)}" selected>Заморозка</option>` : `
                 <option value="2" ${sd.reasonId === '2' ? 'selected' : ''}>Причина неизвестна</option>
                 <option value="1" ${sd.reasonId === '1' ? 'selected' : ''}>Причина известна</option>
@@ -1961,7 +2034,7 @@
           <div class="lesson-info">
             <div class="lesson-entity">${icon(l.type === 'group' ? 'users' : 'user')}<span>${esc(l.entityName)}</span></div>
             <div class="lesson-title-row">
-              <span class="lesson-title">${esc(displayTitle)}</span>
+              <h2 class="modal-title lesson-title">${esc(displayTitle)}</h2>
               <button class="lesson-title-edit" type="button" title="Изменить тему урока вручную" aria-label="Изменить тему урока вручную" onclick="editLessonTopicAction('${esc(l.id)}')">${icon('pencil')}</button>
               ${l.warnings.map((w) => `<button class="warn-badge ${w.level === 'urgent' ? 'urgent' : 'normal'}" onclick="openNewTicketFromWarning('${esc(w.id)}')">${icon(w.level === 'urgent' ? 'hex-alert' : 'tri-alert')}<span>${esc(w.text)}</span></button>`).join('')}
             </div>
@@ -1975,12 +2048,12 @@
 
       <div class="expanded-footer">
         <div class="expanded-footer-comment">
-          <label class="field-label">Комментарий <span id="lesson-save-ind" class="modal-subtitle-note">Сохранено</span></label>
-          <textarea class="kv-textarea" placeholder="Выпишите здесь все нетривиальные моменты (напр.: «кто-то отключился и не вернулся на урок»)." oninput="updateLessonNote('${esc(l.id)}', this.value)">${esc(draft.note !== undefined && draft.note !== null ? draft.note : (l.crm?.note || ''))}</textarea>
+          <label class="field-label" for="lesson-comment-input">Комментарий <span id="lesson-save-ind" class="modal-subtitle-note" role="status" aria-live="polite">Сохранено</span></label>
+          <textarea id="lesson-comment-input" class="kv-textarea" placeholder="Выпишите здесь все нетривиальные моменты (напр.: «кто-то отключился и не вернулся на урок»)." oninput="updateLessonNote('${esc(l.id)}', this.value)">${esc(draft.note !== undefined && draft.note !== null ? draft.note : (l.crm?.note || ''))}</textarea>
         </div>
         ${l.crm ? `
         <div class="expanded-footer-comment">
-          <label class="field-label">Ссылка на запись</label>
+          <label class="field-label" for="lesson-rec-input">Ссылка на запись</label>
           <div class="recording-row">
             <input class="kv-input pill" id="lesson-rec-input" value="${esc(draft.videoUrl || l.crm?.videoUrl || '')}" placeholder="Вставьте ссылку на запись Контур.Толк" oninput="updateLessonVideoUrl('${esc(l.id)}', this.value)">
             <button class="pill-btn ghost" type="button" onclick="grabLatestTalkRecording('${esc(l.id)}')">${icon('download')}<span>Взять последнюю из Толка</span></button>
@@ -2639,7 +2712,7 @@
     const all = [...BUILTIN_LINKS, ...(store.customLinks || [])];
     const mode = store.settings.openLinksIn === 'window' ? 'window' : 'tab';
     const items = all.map((lnk) => `
-      <div class="link-card" role="button" tabindex="0" onclick="openExternal('${esc(lnk.url)}', '${mode}')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();openExternal('${esc(lnk.url)}', '${mode}')}">
+      <div class="link-card" role="button" tabindex="0" data-open-external="${esc(lnk.url)}" data-open-mode="${mode}">
         <div class="link-card-main">
           <div class="link-card-title">${lnk.icon ? icon(lnk.icon) : ''}<span>${esc(lnk.title)}</span></div>
           <div class="link-card-url">${esc(lnk.url)}</div>
@@ -2705,11 +2778,13 @@
     }
     const mySeq = ++fetchSeq;
     const reqDate = selectedDate;
+    erpLivePollPausedForAuth = false;
     isLoading = true;
     lastLoadError = null;
     renderLessons();
     callBridge('FETCH_TODAY', { date: reqDate, horizonDays: 1 }, 45000).then((res) => {
       if (mySeq !== fetchSeq || reqDate !== selectedDate) return;
+      lastVisibleFetchAt = Date.now();
       isLoading = false;
       if (!res || res.ok === false) {
         lastLoadError = res?.error || 'Не удалось загрузить расписание';
@@ -2727,39 +2802,48 @@
       });
       checkAutoStartErp();
       prefetchClosedCrmTopics(reqDate, mySeq);
+    }).catch(() => {
+      if (mySeq !== fetchSeq || reqDate !== selectedDate) return;
+      isLoading = false;
+      lastLoadError = 'Не удалось загрузить расписание';
+      renderAll();
     });
   }
 
   function prefetchClosedCrmTopics(reqDate, mySeq) {
     const targets = lessons.filter((l) => l.crm && (l.status === '2' || l.status === '3') && !l.crm.topic);
     if (!targets.length) return;
-    Promise.all(targets.map(async (l) => {
-      const live = await callBridge('FETCH_LESSON_LIVE', {
-        crmId: l.crm.crmId,
-        status: l.status,
-        scheduleId: null
-      }, 12000);
-      if (mySeq !== fetchSeq || reqDate !== selectedDate || !live?.ok || !live.crm) return false;
-      let changed = false;
-      const rawCrm = (lastPayload?.crm?.data?.collection || []).find((c) => String(c.id) === l.crm.crmId);
-      if (live.crm.topic && isCustomCrmTopic(live.crm.topic, l.erp)) {
-        l.crm.topic = live.crm.topic.trim();
-        l.title = l.crm.topic;
-        if (rawCrm) rawCrm.topic = l.crm.topic;
-        changed = true;
+    let idx = 0;
+    let anyChanged = false;
+    const worker = async () => {
+      while (idx < targets.length) {
+        if (mySeq !== fetchSeq || reqDate !== selectedDate) return;
+        const l = targets[idx++];
+        const live = await callBridge('FETCH_LESSON_LIVE', {
+          crmId: l.crm.crmId,
+          status: l.status,
+          scheduleId: null
+        }, 12000);
+        if (mySeq !== fetchSeq || reqDate !== selectedDate || !live?.ok || !live.crm) continue;
+        const rawCrm = (lastPayload?.crm?.data?.collection || []).find((c) => String(c.id) === l.crm.crmId);
+        if (live.crm.topic && isCustomCrmTopic(live.crm.topic, l.erp)) {
+          l.crm.topic = live.crm.topic.trim();
+          l.title = l.crm.topic;
+          if (rawCrm) rawCrm.topic = l.crm.topic;
+          anyChanged = true;
+        }
+        if (live.crm.videoUrl && !l.crm.videoUrl) {
+          l.crm.videoUrl = live.crm.videoUrl;
+          if (rawCrm) rawCrm.videoUrl = live.crm.videoUrl;
+          anyChanged = true;
+        }
       }
-      if (live.crm.videoUrl && !l.crm.videoUrl) {
-        l.crm.videoUrl = live.crm.videoUrl;
-        if (rawCrm) rawCrm.videoUrl = live.crm.videoUrl;
-        changed = true;
-      }
-      return changed;
-    })).then((results) => {
+    };
+    const poolSize = Math.min(3, targets.length);
+    Promise.all(Array.from({ length: poolSize }, worker)).then(() => {
       if (mySeq !== fetchSeq || reqDate !== selectedDate) return;
-      if (results.some(Boolean)) {
-        renderLessons();
-      }
-    });
+      if (anyChanged) renderLessons();
+    }).catch(() => {});
   }
 
   window.addEventListener('message', (event) => {
@@ -2795,7 +2879,18 @@
       const p = document.getElementById('date-picker');
       if (p.showPicker) p.showPicker(); else p.click();
     },
-    onDateChange: (v) => { if (v) { selectedDate = v; fetchToday(); } },
+    onDateChange: (v) => {
+      if (!v) return;
+      flushPersistStore();
+      kkModalState = null;
+      modalStack.slice().forEach((m) => {
+        if (m.id.startsWith('lesson-') || m.id.startsWith('kk-') || m.id.startsWith('note-') || m.id.startsWith('absent-post-')) {
+          closeModalById(m.id);
+        }
+      });
+      selectedDate = v;
+      fetchToday();
+    },
     openHelpModal, openTicketsModal, openAttentionModal, openNewTicketModal, openRosterTicketForStudent,
     fetchToday,
     openNewTicketFromWarning, openTicketChat, openAbsentPostModal, openSettingsModal, openLinksModal,
@@ -2961,7 +3056,7 @@
               persistStore();
               rerenderExpandedLesson(lessonId);
               if (draft.topicOverride) {
-                showToast('Тема урока переопределена для CRM');
+                showToast('Тема урока изменена для CRM');
                 const dayPrefix = l.date && l.date !== getTodayISO() ? `Урок на ${formatTicketDayLabel(l.date)}\n` : '';
                 const dayWord = l.date && l.date !== getTodayISO() ? 'урок' : 'сегодняшний урок';
                 const reqText = `${dayPrefix}${l.entityName}\nпоправьте в ERP, чтобы ${dayWord} был «${draft.topicOverride}», пожалуйста`;
@@ -2988,7 +3083,7 @@
     },
     updateLessonVideoUrl: (lessonId, val) => {
       touchDraft(lessonId).videoUrl = val;
-      persistStore(document.getElementById('lesson-save-ind'));
+      schedulePersistStore(document.getElementById('lesson-save-ind'));
     },
     grabLatestTalkRecording: async (lessonId) => {
       if (!store.settings.talkUrl) {
@@ -3052,14 +3147,14 @@
       if (!l || !st) return;
       touchDraft(lessonId);
       getStudentDraft(l, st).studentNote = val;
-      persistStore(document.getElementById('note-save-ind'));
+      schedulePersistStore(document.getElementById('note-save-ind'));
       // Update only the filled indicator dot without thrashing the expanded modal DOM
       const btn = document.querySelector(`.note-btn[onclick*="${CSS.escape(cid)}"]`);
       if (btn) btn.classList.toggle('filled', Boolean(val.trim()));
     },
     updateLessonNote: (lessonId, val) => {
       touchDraft(lessonId).note = val;
-      persistStore(document.getElementById('lesson-save-ind'));
+      schedulePersistStore(document.getElementById('lesson-save-ind'));
     },
     sendAbsentList: async (lessonId) => {
       const l = lessons.find((x) => x.id === lessonId);
@@ -3209,6 +3304,33 @@
                 scheduleId: l.erp.scheduleId,
                 lessonCommunicationsEnabled: Boolean(l.erp.detail?.lessonCommunicationsEnabled)
               });
+              if (erpRes?.needsForce) {
+                popModal();
+                fetchToday();
+                openConfirmModal({
+                  title: 'Принудительное закрытие ERP',
+                  text: 'В CRM урок отменён. ERP просит подтвердить принудительное завершение — закрыть урок принудительно?',
+                  confirmLabel: 'Закрыть принудительно',
+                  cancelLabel: 'Отмена',
+                  onConfirm: async () => {
+                    if (pendingActions.has(`erpforce-${lessonId}`)) return;
+                    pendingActions.add(`erpforce-${lessonId}`);
+                    try {
+                      const r2 = await callBridge('ERP_FINISH', {
+                        scheduleId: l.erp.scheduleId,
+                        lessonCommunicationsEnabled: Boolean(l.erp.detail?.lessonCommunicationsEnabled),
+                        force: true
+                      });
+                      if (!r2?.ok) { showToast(`Не удалось закрыть в ERP: ${r2?.error || 'ошибка'}`); return; }
+                      showToast('Урок закрыт в ERP');
+                      fetchToday();
+                    } finally {
+                      pendingActions.delete(`erpforce-${lessonId}`);
+                    }
+                  }
+                });
+                return;
+              }
               if (!erpRes?.ok) {
                 showToast(`В CRM отменено, но ERP не закрылась: ${erpRes?.error || 'ошибка'}`);
                 popModal();
@@ -3305,6 +3427,33 @@
               scheduleId: l.erp.scheduleId,
               lessonCommunicationsEnabled: Boolean(l.erp.detail?.lessonCommunicationsEnabled)
             });
+            if (erpRes?.needsForce) {
+              popModal();
+              fetchToday();
+              openConfirmModal({
+                title: 'Принудительное закрытие ERP',
+                text: 'В CRM урок проведён. ERP просит подтвердить принудительное завершение — закрыть урок принудительно?',
+                confirmLabel: 'Закрыть принудительно',
+                cancelLabel: 'Отмена',
+                onConfirm: async () => {
+                  if (pendingActions.has(`erpforce-${lessonId}`)) return;
+                  pendingActions.add(`erpforce-${lessonId}`);
+                  try {
+                    const r2 = await callBridge('ERP_FINISH', {
+                      scheduleId: l.erp.scheduleId,
+                      lessonCommunicationsEnabled: Boolean(l.erp.detail?.lessonCommunicationsEnabled),
+                      force: true
+                    });
+                    if (!r2?.ok) { showToast(`Не удалось закрыть в ERP: ${r2?.error || 'ошибка'}`); return; }
+                    showToast('Урок закрыт в ERP');
+                    fetchToday();
+                  } finally {
+                    pendingActions.delete(`erpforce-${lessonId}`);
+                  }
+                }
+              });
+              return;
+            }
             if (!erpRes?.ok) {
               showToast(`В CRM проведено, но ERP не закрылась: ${erpRes?.error || 'ошибка'}`);
               popModal();
@@ -3352,19 +3501,25 @@
             if (res?.needsForce) {
               openConfirmModal({
                 title: 'Принудительное закрытие ERP',
-                text: 'ERP просит подтвердить принудительное завершение (код 449). Закрыть принудительно?',
+                text: 'ERP просит подтвердить принудительное завершение. Закрыть урок принудительно?',
                 confirmLabel: 'Закрыть принудительно',
                 cancelLabel: 'Отмена',
                 onConfirm: async () => {
-                  const r2 = await callBridge('ERP_FINISH', {
-                    scheduleId: l.erp.scheduleId,
-                    lessonCommunicationsEnabled: Boolean(l.erp.detail?.lessonCommunicationsEnabled),
-                    force: true
-                  });
-                  if (!r2?.ok) { showToast(`Не удалось закрыть в ERP: ${r2?.error || 'ошибка'}`); return; }
-                  showToast('Урок закрыт в ERP');
-                  popModal();
-                  fetchToday();
+                  if (pendingActions.has(`erpforce-${lessonId}`)) return;
+                  pendingActions.add(`erpforce-${lessonId}`);
+                  try {
+                    const r2 = await callBridge('ERP_FINISH', {
+                      scheduleId: l.erp.scheduleId,
+                      lessonCommunicationsEnabled: Boolean(l.erp.detail?.lessonCommunicationsEnabled),
+                      force: true
+                    });
+                    if (!r2?.ok) { showToast(`Не удалось закрыть в ERP: ${r2?.error || 'ошибка'}`); return; }
+                    showToast('Урок закрыт в ERP');
+                    popModal();
+                    fetchToday();
+                  } finally {
+                    pendingActions.delete(`erpforce-${lessonId}`);
+                  }
                 }
               });
               return;
@@ -3526,8 +3681,9 @@
       if (!post || !text || pendingActions.has(`abs-reply-${lessonId}`)) return;
       pendingActions.add(`abs-reply-${lessonId}`);
       try {
+        let res = null;
         if (store.settings.b24Webhook && post.dialogId) {
-          const res = await callBridge('B24_CALL', {
+          res = await callBridge('B24_CALL', {
             webhook: store.settings.b24Webhook,
             method: 'im.message.add',
             params: { DIALOG_ID: post.dialogId, MESSAGE: text, ...(post.messageId ? { REPLY_ID: post.messageId } : {}) }
@@ -3554,19 +3710,21 @@
       if (!t || !text || pendingActions.has(`reply-${id}`)) return;
       pendingActions.add(`reply-${id}`);
       try {
+        let res = null;
         if (store.settings.b24Webhook && t.b24DialogId) {
-          const res = await callBridge('B24_CALL', {
+          res = await callBridge('B24_CALL', {
             webhook: store.settings.b24Webhook,
             method: 'im.message.add',
-            params: { DIALOG_ID: t.b24DialogId, MESSAGE: text }
+            params: { DIALOG_ID: t.b24DialogId, MESSAGE: text, ...(t.b24MessageId ? { REPLY_ID: t.b24MessageId } : {}) }
           });
           if (!res?.ok) {
             showToast(`Не удалось отправить в Б24: ${res?.error || 'ошибка'}`);
             return;
           }
         }
+        const b24Id = res?.data?.result ? String(res.data.result) : undefined;
         const nowStr = new Date().toLocaleString('ru-RU', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
-        t.messages.push({ self: true, author: 'Вы', text, time: nowStr });
+        t.messages.push({ b24Id, self: true, author: 'Вы', text, time: nowStr });
         persistStore();
         refreshTopModal(`chat-${t.id}`, (p) => { p.innerHTML = buildTicketChatHtml(t); });
       } finally {
@@ -3665,10 +3823,14 @@
 
   const autoStartAttempted = new Set();
   const autoStartInFlight = new Set();
+  const autoStartMaterialMeta = new Map(); // sid -> { count, lastTryAt }
+  let erpLivePollPausedForAuth = false;
 
   async function checkAutoStartErp() {
-    if (!bridgeConnected || selectedDate !== getTodayISO()) return;
+    if (!bridgeConnected || document.visibilityState !== 'visible' || selectedDate !== getTodayISO()) return;
+    if (erpLivePollPausedForAuth) return;
     const now = new Date();
+    const nowMs = now.getTime();
     const nowMin = now.getHours() * 60 + now.getMinutes();
     for (const l of lessons) {
       if (!l.crm || l.status !== '1' || !l.erp) continue;
@@ -3679,9 +3841,13 @@
 
       autoStartInFlight.add(sid);
       try {
-        // Refresh live ERP state once inside the window so auto-start works without manual F5
+        // Refresh live ERP state only (crmId: null) with backoff (5 min, max 3 tries) when materials aren't ready
         if (!l.erp.flag || !l.erp.detail?.hasMaterials) {
-          const live = await callBridge('FETCH_LESSON_LIVE', { crmId: l.crm.crmId, scheduleId: sid }, 12000);
+          const meta = autoStartMaterialMeta.get(sid) || { count: 0, lastTryAt: 0 };
+          if (meta.count >= 3 || (nowMs - meta.lastTryAt) < 5 * 60 * 1000) continue;
+          autoStartMaterialMeta.set(sid, { count: meta.count + 1, lastTryAt: nowMs });
+          const live = await callBridge('FETCH_LESSON_LIVE', { crmId: null, scheduleId: sid }, 12000);
+          if (live?.erpAuthRequired) { erpLivePollPausedForAuth = true; return; }
           const freshDetail = live?.erpDetail || null;
           if (freshDetail) {
             l.erp.detail = { ...(l.erp.detail || {}), ...freshDetail };
@@ -3762,7 +3928,7 @@
     // Silent ERP-only live poll (60s) for student connections while a planned/active lesson card is open
     // (Slashes network budget from ~360-540 req/h down to ~60 req/h!)
     setInterval(async () => {
-      if (!bridgeConnected || document.visibilityState !== 'visible') return;
+      if (!bridgeConnected || erpLivePollPausedForAuth || document.visibilityState !== 'visible') return;
       const openLesson = modalStack.find((m) => m.id.startsWith('lesson-'));
       if (!openLesson) return;
       const lid = openLesson.id.slice('lesson-'.length);
@@ -3770,9 +3936,12 @@
       if (!l || l.status !== '1' || !l.erp?.scheduleId) return;
       const activeTag = document.activeElement?.tagName;
       if (activeTag === 'INPUT' || activeTag === 'TEXTAREA' || activeTag === 'SELECT') return;
+      const mySeq = fetchSeq;
+      const reqDate = selectedDate;
       const prevSig = JSON.stringify((l.erp.detail?.students || []).map((s) => `${s.userId}:${s.connected ? 1 : 0}:${s.coinsLesson}`));
       const live = await callBridge('FETCH_LESSON_LIVE', { crmId: null, scheduleId: l.erp.scheduleId }, 12000);
-      if (!live?.erpDetail) return;
+      if (live?.erpAuthRequired) { erpLivePollPausedForAuth = true; return; }
+      if (mySeq !== fetchSeq || reqDate !== selectedDate || !live?.erpDetail) return;
       const nextSig = JSON.stringify((live.erpDetail.students || []).map((s) => `${s.userId}:${s.connected ? 1 : 0}:${s.coinsLesson}`));
       l.erp.detail = live.erpDetail;
       if (prevSig !== nextSig) {
@@ -3791,6 +3960,31 @@
       const lid = openLesson.id.slice('lesson-'.length);
       if (store.absentPosts?.[lid]) syncAbsentPostReplies(lid, true);
     }, 90000);
+
+    // Delegated handlers for data-* attributes (prevents apostrophe/quote breakout in inline onclick)
+    document.addEventListener('click', (e) => {
+      const noLessonsBtn = e.target.closest?.('[data-ticket-no-lessons]');
+      if (noLessonsBtn) {
+        openNewTicketModal({
+          type: 'no_lessons',
+          group: noLessonsBtn.dataset.group || '',
+          student: noLessonsBtn.dataset.student || ''
+        });
+        return;
+      }
+      const extCard = e.target.closest?.('[data-open-external]');
+      if (extCard) {
+        openExternal(extCard.dataset.openExternal || '', extCard.dataset.openMode || 'tab');
+      }
+    });
+    document.addEventListener('keydown', (e) => {
+      if (e.key !== 'Enter' && e.key !== ' ') return;
+      const extCard = e.target.closest?.('[data-open-external]');
+      if (extCard) {
+        e.preventDefault();
+        openExternal(extCard.dataset.openExternal || '', extCard.dataset.openMode || 'tab');
+      }
+    });
 
     let tries = 0;
     const t = setInterval(() => {
