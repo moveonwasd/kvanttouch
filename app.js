@@ -882,9 +882,9 @@
       };
 
       const isCanceled = crm.status === '2';
+      const isConducted = crm.status === '3';
 
       if (!isCanceled) {
-        const isConducted = crm.status === '3';
         if (!matchedErp) {
           if (!isConducted && erpLoaded) addWarn('no_erp', 'Нет в ERP');
         } else {
