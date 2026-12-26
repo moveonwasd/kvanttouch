@@ -1,5 +1,5 @@
 /* ============================================================================
-   ((квантtouch)) v2.6.4 — Core Controller
+   ((квантtouch)) v2.6.5 — Core Controller
    ============================================================================ */
 
 (() => {
@@ -1723,19 +1723,28 @@
   }
 
   function popModal() {
-    const top = modalStack.pop();
-    if (top) {
-      if (top.id.startsWith('kk-') && kkModalState && !kkModalState.loading && !kkModalState.error && hasKkPayloadChanges(kkModalState)) {
-        const snapshot = { ...kkModalState, form: { ...kkModalState.form }, constCoins: { ...kkModalState.constCoins } };
-        kkModalState = null;
-        top.layer.remove();
-        syncModalInert();
-        if (top.prevFocus && typeof top.prevFocus.focus === 'function') {
-          try { top.prevFocus.focus(); } catch (e) {}
+    const top = modalStack[modalStack.length - 1];
+    if (top && top.id.startsWith('kk-') && kkModalState && !kkModalState.loading && !kkModalState.error && hasKkPayloadChanges(kkModalState)) {
+      const snapshot = { ...kkModalState, form: { ...kkModalState.form }, constCoins: { ...kkModalState.constCoins } };
+      openConfirmModal({
+        title: 'Сохранить кодкоины в ERP?',
+        text: 'У вас есть несохранённые изменения по кодкоинам.',
+        confirmLabel: 'Сохранить',
+        cancelLabel: 'Не сохранять',
+        onConfirm: () => {
+          kkModalState = null;
+          closeModalById(top.id);
+          saveKkSnapshotToErp(snapshot);
+        },
+        onCancel: () => {
+          kkModalState = null;
+          closeModalById(top.id);
         }
-        saveKkSnapshotToErp(snapshot);
-        return;
-      }
+      });
+      return;
+    }
+    modalStack.pop();
+    if (top) {
       if (top.id.startsWith('kk-')) kkModalState = null;
       if (top.id.startsWith('lesson-')) resetRecPicker();
       top.layer.remove();
@@ -2308,6 +2317,7 @@
     if (!kkModalState || kkModalState.cid !== cid) return;
     if (res?.ok && res.data && typeof res.data.result === 'object' && res.data.result !== null) {
       const raw = res.data.result;
+      console.log('[kvanttouch] loadKk raw from ERP:', { userId: st.erpUserId, journalId: st.erpJournalId, raw });
       const constCoins = {};
       const form = { selfTask: 0, additionalTask: 0, spokeTask: 0, otherTask: 0 };
       KK_ALL_KEYS.forEach((k) => { constCoins[k] = Number(raw[k] || 0); });
