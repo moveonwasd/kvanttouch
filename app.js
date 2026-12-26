@@ -1,5 +1,5 @@
 /* ============================================================================
-   ((квантtouch)) v2.6.6 — Core Controller
+   ((квантtouch)) v2.6.7 — Core Controller
    ============================================================================ */
 
 (() => {
@@ -1723,28 +1723,19 @@
   }
 
   function popModal() {
-    const top = modalStack[modalStack.length - 1];
-    if (top && top.id.startsWith('kk-') && kkModalState && !kkModalState.loading && !kkModalState.error && hasKkPayloadChanges(kkModalState)) {
-      const snapshot = { ...kkModalState, form: { ...kkModalState.form }, constCoins: { ...kkModalState.constCoins } };
-      openConfirmModal({
-        title: 'Сохранить кодкоины в ERP?',
-        text: 'У вас есть несохранённые изменения по кодкоинам.',
-        confirmLabel: 'Сохранить',
-        cancelLabel: 'Не сохранять',
-        onConfirm: () => {
-          kkModalState = null;
-          closeModalById(top.id);
-          saveKkSnapshotToErp(snapshot);
-        },
-        onCancel: () => {
-          kkModalState = null;
-          closeModalById(top.id);
-        }
-      });
-      return;
-    }
-    modalStack.pop();
+    const top = modalStack.pop();
     if (top) {
+      if (top.id.startsWith('kk-') && kkModalState && !kkModalState.loading && !kkModalState.error && hasKkPayloadChanges(kkModalState)) {
+        const snapshot = { ...kkModalState, form: { ...kkModalState.form }, constCoins: { ...kkModalState.constCoins } };
+        kkModalState = null;
+        top.layer.remove();
+        syncModalInert();
+        if (top.prevFocus && typeof top.prevFocus.focus === 'function') {
+          try { top.prevFocus.focus(); } catch (e) {}
+        }
+        saveKkSnapshotToErp(snapshot);
+        return;
+      }
       if (top.id.startsWith('kk-')) kkModalState = null;
       if (top.id.startsWith('lesson-')) resetRecPicker();
       top.layer.remove();
@@ -2418,9 +2409,6 @@
           ${icon('chevron')}<span>${kkShowMore ? 'Скрыть дополнительные' : 'Отобразить весь список'}</span>
         </button>
         ${kkShowMore ? `<div class="kk-list" style="margin-top:10px;">${KK_ITEMS_MORE.map(itemRow).join('')}</div>` : ''}
-      </div>
-      <div class="kk-footer">
-        <button class="pill-btn white" type="button" ${!hasKkPayloadChanges(s) ? 'disabled' : ''} onclick="saveKkToErp('${esc(l.id)}','${esc(st.cid)}')">${!hasKkPayloadChanges(s) ? 'Нет изменений' : 'Сохранить в ERP'}</button>
       </div>
     `;
   }
