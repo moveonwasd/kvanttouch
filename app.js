@@ -24,6 +24,8 @@
   ];
 
   const COURSE_RULES = [
+    { pattern: 'High Expert', code: 'EXPERT' },
+    { pattern: 'Expert.', code: 'EXPERT' },
     { pattern: 'High Online', code: 'HIGH' },
     { pattern: 'Middle Online', code: 'MIDDLE' },
     { pattern: 'Junior Online', code: 'JUNIOR' },
@@ -601,7 +603,7 @@
       if (base) prefixes.push(base);
     }
     // Strip only known course-level prefixes, never module names like "Roblox" / "Python" / "Unity"
-    ['High Online', 'Middle Online', 'Junior Online', 'Senior Online'].forEach((cp) => prefixes.push(cp));
+    ['High Online Expert', 'High Expert', 'High Online', 'Middle Online', 'Junior Online', 'Senior Online', 'Expert'].forEach((cp) => prefixes.push(cp));
     for (const p of prefixes) {
       if (!p) continue;
       const re = new RegExp(`^${p.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}[\\s.:,-]*`, 'i');
