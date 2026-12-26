@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         ((квантtouch))
 // @namespace    https://moveonwasd.github.io/kvanttouch/
-// @version      2.2.4
+// @version      2.2.5
 // @description  Мост для синхронизации AlfaCRM, ERP Квантастика, Контур.Толк и Битрикс24 в едином интерфейсе ((квантtouch))
 // @author       Kvantastica
 // @updateURL    https://moveonwasd.github.io/kvanttouch/kvanttouch.user.js
@@ -31,7 +31,7 @@
     'use strict';
 
     const host = window.location.hostname;
-    const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info.script) ? GM_info.script.version : '2.2.4';
+    const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info.script) ? GM_info.script.version : '2.2.5';
     const STORE_KEY = 'kvant_touch_store_v2';
 
     const CRM_BASE = 'https://codeclassonline.s20.online';
@@ -470,7 +470,7 @@
                 settled = true;
                 cleanup();
                 resolve(null);
-            }, 12000);
+            }, 20000);
         });
     }
 
@@ -521,6 +521,11 @@
             if (bridge) {
                 erpStudy = bridge.erpStudy;
                 erpArchive = bridge.erpArchive;
+            } else {
+                // Bridge timed out — do NOT falsely report "not logged in"
+                const timeoutErr = { ok: false, unreachable: true, error: 'Таймаут ответа от вкладки ERP' };
+                if (!erpStudy.ok && erpStudy.authRequired) erpStudy = timeoutErr;
+                if (!erpArchive.ok && erpArchive.authRequired) erpArchive = timeoutErr;
             }
         }
 
@@ -1034,11 +1039,13 @@
             }
         }
 
-        async function sameOriginFetchAllPages(basePath) {
+        async function sameOriginFetchAllPages(basePath, stopFn) {
             const first = await sameOriginFetch(`${basePath}?page=1`);
             if (!first.ok) return first;
             let page = 1;
             while (first.data?.links?.next && page < 8) {
+                const list = first.data.data || [];
+                if (stopFn && list.length > 0 && stopFn(list[list.length - 1])) break;
                 let nextPath = '';
                 try {
                     const u = new URL(first.data.links.next, ERP_BASE);
@@ -1050,7 +1057,7 @@
                 if (!nextRes.ok) {
                     return { ok: false, partial: true, error: `Ошибка стр. ${page} ERP`, data: first.data };
                 }
-                first.data.data = (first.data.data || []).concat(nextRes.data.data || []);
+                first.data.data = list.concat(nextRes.data.data || []);
                 first.data.links = nextRes.data.links;
             }
             return first;
@@ -1067,9 +1074,11 @@
             const { action, payload } = req;
             let result;
             if (action === 'FETCH_LISTS') {
+                const today = payload?.today || '';
+                const rangeEnd = payload?.rangeEnd || today;
                 const [erpStudy, erpArchive] = await Promise.all([
-                    sameOriginFetchAllPages('/api/admin/teacher/study'),
-                    sameOriginFetchAllPages('/api/admin/teacher/study/archive')
+                    sameOriginFetchAllPages('/api/admin/teacher/study', rangeEnd ? (last) => (last.date_start || '').slice(0, 10) > rangeEnd : null),
+                    sameOriginFetchAllPages('/api/admin/teacher/study/archive', today ? (last) => (last.date_start || '').slice(0, 10) < today : null)
                 ]);
                 result = { erpStudy, erpArchive };
             } else if (action === 'FETCH_DETAIL') {
