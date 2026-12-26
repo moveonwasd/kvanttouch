@@ -1,5 +1,5 @@
 /* ============================================================================
-   ((квантtouch)) v2.6.5 — Core Controller
+   ((квантtouch)) v2.6.6 — Core Controller
    ============================================================================ */
 
 (() => {
@@ -1950,11 +1950,13 @@
     KK_ALL_KEYS.forEach((k) => { out[k] = 0; });
     if (state) {
       // Pure delta only: untouched toggles ALWAYS send 0 (prevents double-awarding in ERP!)
+      // Turning OFF sends -constCoins[k] so even duplicated values (e.g. homeWork3: 12) reset cleanly to 0
       Object.entries(KK_TOGGLE_VALUES).forEach(([k, val]) => {
-        const initOn = Number(state.constCoins?.[k] || 0) !== 0;
+        const initVal = Number(state.constCoins?.[k] || 0);
+        const initOn = initVal !== 0;
         const curOn = Boolean(state.form?.[k]);
         if (curOn && !initOn) out[k] = val;
-        else if (!curOn && initOn) out[k] = -val;
+        else if (!curOn && initOn) out[k] = -initVal;
         else out[k] = 0;
       });
       out.selfTask = Number(state.form?.selfTask || 0);
@@ -1974,10 +1976,11 @@
     if (!state) return 0;
     let delta = 0;
     Object.entries(KK_TOGGLE_VALUES).forEach(([k, val]) => {
-      const initOn = Number(state.constCoins?.[k] || 0) !== 0;
+      const initVal = Number(state.constCoins?.[k] || 0);
+      const initOn = initVal !== 0;
       const curOn = Boolean(state.form?.[k]);
       if (curOn && !initOn) delta += val;
-      else if (!curOn && initOn) delta -= val;
+      else if (!curOn && initOn) delta -= initVal;
     });
     delta += Number(state.form?.selfTask || 0);
     delta += Number(state.form?.additionalTask || 0);
@@ -2379,7 +2382,9 @@
     const itemRow = (it) => {
       if (it.type === 'toggle') {
         const active = Boolean(f[it.key]);
-        return `<div class="kk-item"><span>${esc(it.label)}</span><button class="kk-toggle ${active ? 'active' : ''}" type="button" aria-pressed="${active}" onclick="toggleKkField('${esc(l.id)}','${esc(st.cid)}','${it.key}')">${it.value} КК</button></div>`;
+        const rawVal = Number(s.constCoins?.[it.key] || 0);
+        const dupTag = rawVal !== 0 && rawVal !== it.value ? ` (${rawVal})` : '';
+        return `<div class="kk-item"><span>${esc(it.label)}</span><button class="kk-toggle ${active ? 'active' : ''}" type="button" aria-pressed="${active}" title="${dupTag ? `В ERP сейчас начислено ${rawVal} КК — снятие обнулит полностью` : ''}" onclick="toggleKkField('${esc(l.id)}','${esc(st.cid)}','${it.key}')">${it.value} КК${dupTag}</button></div>`;
       }
       const deltaVal = Number(f[it.key] || 0);
       const existing = it.mapsTo ? 0 : Number(s.constCoins[it.key] || 0);
@@ -2400,7 +2405,9 @@
             ${[1, 2, 3].map((v) => {
               const k = `homeWork${v}`;
               const on = Boolean(f[k]);
-              return `<button class="kk-toggle ${on ? 'active' : ''}" type="button" aria-pressed="${on}" onclick="toggleKkField('${esc(l.id)}','${esc(st.cid)}','${k}')">${v} КК</button>`;
+              const rawVal = Number(s.constCoins?.[k] || 0);
+              const dupTag = rawVal !== 0 && rawVal !== v ? ` (${rawVal})` : '';
+              return `<button class="kk-toggle ${on ? 'active' : ''}" type="button" aria-pressed="${on}" title="${dupTag ? `В ERP сейчас начислено ${rawVal} КК — снятие обнулит полностью` : ''}" onclick="toggleKkField('${esc(l.id)}','${esc(st.cid)}','${k}')">${v} КК${dupTag}</button>`;
             }).join('')}
           </div>
         </div>
