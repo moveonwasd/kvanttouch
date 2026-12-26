@@ -1,11 +1,11 @@
 /* ============================================================================
-   ((квантtouch)) v2.4.0 — Core Controller
+   ((квантtouch)) v2.4.1 — Core Controller
    ============================================================================ */
 
 (() => {
   'use strict';
 
-  const REQUIRED_SCRIPT_VERSION = '2.4.0';
+  const REQUIRED_SCRIPT_VERSION = '2.4.1';
   const B24_CHAT_SUPPORT = 'chat2915753'; // Поддержка: педагоги и админы
   const B24_CHAT_ZERO = 'chat2916055';    // Поддержка: новые клиенты + нулевые уроки
   const isZeroLessonText = (s) => /нулев|(?<![\p{L}\p{N}])0\s*(?:-?[йы]|урок)|урок\s*0(?![\p{L}\p{N}])/iu.test(String(s || ''));
