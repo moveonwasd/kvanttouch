@@ -2289,7 +2289,8 @@
   function generateTicketText(type, group, student, extra = {}) {
     const meta = ISSUE_TYPES[type] || ISSUE_TYPES.other;
     const dayTag = extra.date && extra.date !== getTodayISO() ? `Урок на ${formatTicketDayLabel(extra.date)}\n` : '';
-    const header = [group, student].filter(Boolean).join('\n');
+    const sameName = Boolean(group && student && group.trim().toLowerCase() === student.trim().toLowerCase());
+    const header = [group, (!sameName ? student : '')].filter(Boolean).join('\n');
     const headBlock = header ? `${header}\n` : '';
     if (type === 'no_lessons') return `${dayTag}${headBlock}закончились занятия (0 ост.), передайте в продление, пожалуйста`;
     if (type === 'frozen_came') return `${dayTag}${headBlock}пришёл(ла) на занятие, но стоит заморозка. Снимите, пожалуйста`;
@@ -2311,7 +2312,7 @@
         return lines.join('\n');
       }
     }
-    return `${dayTag}${group ? group + '\n' : ''}${student ? student + '\n' : ''}${meta.label}`;
+    return `${dayTag}${headBlock}${meta.label}`;
   }
 
   function buildNewTicketHtml() {
@@ -2340,6 +2341,12 @@
       }
     });
     if (d.student && !seenStudents.has(d.student)) studentNames.unshift(d.student);
+    const isIndivGroupSelected = Boolean(
+      matchedLesson && (
+        matchedLesson.type === 'individual' ||
+        (studentNames.length === 1 && d.group.trim().toLowerCase() === studentNames[0].trim().toLowerCase())
+      )
+    );
 
     return `
       <div class="modal-header">
@@ -2355,7 +2362,7 @@
           <option value="" ${!d.group ? 'selected' : ''}>Выберите группу / урок</option>
           ${groupNames.map((g) => `<option value="${esc(g)}" ${d.group === g ? 'selected' : ''}>${esc(g)}</option>`).join('')}
         </select>` : ''}
-        ${meta.needsStudent ? `<select class="reason-select" aria-label="Ученик" onchange="updateTicketDraftField('student', this.value)">
+        ${meta.needsStudent ? `<select class="reason-select" aria-label="Ученик" ${isIndivGroupSelected ? 'disabled' : ''} onchange="updateTicketDraftField('student', this.value)">
           <option value="" ${!d.student ? 'selected' : ''}>Выберите ученика</option>
           ${studentNames.map((s) => `<option value="${esc(s)}" ${d.student === s ? 'selected' : ''}>${esc(s)}</option>`).join('')}
         </select>` : ''}
