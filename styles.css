@@ -1496,9 +1496,9 @@ textarea:focus-visible {
   border-color: rgba(246, 233, 255, 0.6);
 }
 .rec-trigger.has-value {
-  background: var(--surface-active);
-  color: var(--ink-dark);
-  border-color: transparent;
+  background: var(--surface-row);
+  color: var(--ink-white);
+  border-color: rgba(233, 214, 255, 0.62);
 }
 .rec-trigger-label {
   flex: 1;
@@ -1515,12 +1515,16 @@ textarea:focus-visible {
   transform: rotate(180deg);
 }
 .rec-menu {
-  margin-top: 8px;
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  right: 0;
+  z-index: 40;
   padding: 8px;
   border-radius: 18px;
   background: var(--surface-modal);
-  border: 1px solid rgba(246, 233, 255, 0.22);
-  box-shadow: 0 10px 24px rgba(11, 0, 24, 0.42);
+  border: 1.5px solid rgba(233, 214, 255, 0.45);
+  box-shadow: 0 16px 40px rgba(11, 0, 24, 0.65);
   display: flex;
   flex-direction: column;
   gap: 4px;
