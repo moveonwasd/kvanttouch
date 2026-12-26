@@ -1,11 +1,11 @@
 /* ============================================================================
-   ((квантtouch)) v2.4.2 — Core Controller
+   ((квантtouch)) v2.5.0 — Core Controller
    ============================================================================ */
 
 (() => {
   'use strict';
 
-  const REQUIRED_SCRIPT_VERSION = '2.4.2';
+  const REQUIRED_SCRIPT_VERSION = '2.5.0';
   const B24_CHAT_SUPPORT = 'chat2915753'; // Поддержка: педагоги и админы
   const B24_CHAT_ZERO = 'chat2916055';    // Поддержка: новые клиенты + нулевые уроки
   const isZeroLessonText = (s) => /нулев|(?<![\p{L}\p{N}])0\s*(?:-?[йы]|урок)|урок\s*0(?![\p{L}\p{N}])/iu.test(String(s || ''));
@@ -3094,7 +3094,7 @@
       if (pendingActions.has(`grab-rec-${lessonId}`)) return;
       pendingActions.add(`grab-rec-${lessonId}`);
       try {
-        showToast('Открываем записи Контур.Толка…');
+        showToast('Получаем последнюю запись из Толка…');
         const res = await callBridge('GRAB_TALK_REC', { talkUrl: store.settings.talkUrl }, 36000);
         if (!res?.ok || !res.url) {
           showToast(res?.error || 'Запись ещё обрабатывается или не найдена — вставьте ссылку вручную');
@@ -3104,7 +3104,7 @@
         persistStore(document.getElementById('lesson-save-ind'));
         const inp = document.getElementById('lesson-rec-input');
         if (inp) inp.value = res.url;
-        showToast('Ссылка на запись получена и вставлена');
+        showToast(res.accessUpdated ? 'Ссылка получена, доступ открыт для всех по ссылке' : 'Ссылка на запись получена и вставлена');
       } finally {
         pendingActions.delete(`grab-rec-${lessonId}`);
       }
