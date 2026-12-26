@@ -558,6 +558,21 @@
     return { course, num };
   }
 
+  function isCustomCrmTopic(crmTopic, erp) {
+    const t = String(crmTopic || '').trim();
+    if (!t) return false;
+    if (!erp) return true;
+    const norm = (s) => String(s || '').trim().toLowerCase().replace(/\s+/g, ' ');
+    const nt = norm(t);
+    const rawErp = norm(erp.lessonTitle);
+    const cleanErp = norm(cleanErpTitle(erp));
+    if (rawErp && nt === rawErp) return false;
+    if (cleanErp && nt === cleanErp) return false;
+    const cleanCrm = norm(cleanErpTitle({ lessonTitle: t }));
+    if (cleanErp && cleanCrm === cleanErp) return false;
+    return true;
+  }
+
   function cleanErpTitle(erp) {
     if (!erp) return 'Неизвестно';
     let t = (erp.lessonTitle || '').trim();
@@ -930,7 +945,9 @@
         entityName: crm.title,
         course: badge.course,
         num: badge.num,
-        title: (isConducted || isCanceled) && crm.topic ? crm.topic : (matchedErp ? cleanErpTitle(matchedErp) : (isCanceled ? (crm.note || 'Отменён') : 'Неизвестно')),
+        title: (isConducted || isCanceled) && isCustomCrmTopic(crm.topic, matchedErp)
+          ? crm.topic.trim()
+          : (matchedErp ? cleanErpTitle(matchedErp) : (isCanceled ? (crm.note || 'Отменён') : 'Неизвестно')),
         startTime: crm.startTime,
         endTime: crm.endTime,
         startMin: crm.startMin,
@@ -1729,7 +1746,7 @@
     }
 
     const erpRosterLoaded = Boolean(l.erp?.detail?.students?.length > 0);
-    const crmCustomTopic = (l.status === '3' || l.status === '2') && l.crm?.topic && l.crm.topic.trim() !== l.title ? l.crm.topic.trim() : '';
+    const crmCustomTopic = (l.status === '3' || l.status === '2') && isCustomCrmTopic(l.crm?.topic, l.erp) ? l.crm.topic.trim() : '';
     const displayTitle = draft.topicOverride || crmCustomTopic || l.title;
     const studentsHtml = (l.students || []).map((st) => {
       const sd = getStudentDraft(l, st);
