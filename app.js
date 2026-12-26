@@ -1,11 +1,11 @@
 /* ============================================================================
-   ((квантtouch)) v2.6.1 — Core Controller
+   ((квантtouch)) v2.6.2 — Core Controller
    ============================================================================ */
 
 (() => {
   'use strict';
 
-  const REQUIRED_SCRIPT_VERSION = '2.6.1';
+  const REQUIRED_SCRIPT_VERSION = '2.6.2';
   const B24_CHAT_SUPPORT = 'chat2915753'; // Поддержка: педагоги и админы
   const B24_CHAT_ZERO = 'chat2916055';    // Поддержка: новые клиенты + нулевые уроки
   const isZeroLessonText = (s) => /нулев|(?<![\p{L}\p{N}])0\s*(?:-?[йы]|урок)|урок\s*0(?![\p{L}\p{N}])/iu.test(String(s || ''));
@@ -218,28 +218,22 @@
         const isBest = idx === 0 && bestScore >= 10;
         const isLive = rec.status && rec.status !== 'complete';
         const isSel = currentUrl && currentUrl === rec.url;
-        const timeStr = formatRecTime(rec.createdDate);
-        const durMin = rec.duration > 0 ? `${Math.max(1, Math.round(rec.duration / 60))} мин` : '';
-        const meta = [timeStr, durMin].filter(Boolean).join(' · ');
         const cls = ['rec-item', isBest ? 'is-best' : '', isSel ? 'is-selected' : '', isLive ? 'is-live' : ''].filter(Boolean).join(' ');
         const leadIcon = isLive
           ? `<span class="rec-item-live" title="Запись ещё идёт или обрабатывается">${icon('rec')}</span>`
-          : (isBest ? `<span class="rec-item-star" title="Самая подходящая запись" aria-label="Самая подходящая запись">${icon('star')}</span>` : icon('video'));
+          : (isBest ? `<span class="rec-item-star" title="Самая подходящая запись" aria-label="Самая подходящая запись">${icon('star')}</span>` : '');
         return `
           <button type="button" class="${cls}" role="option" aria-selected="${isSel ? 'true' : 'false'}" data-rec-select="${esc(l.id)}" data-rec-id="${esc(rec.id)}">
             <span class="rec-item-main">
               ${leadIcon}
               <span class="rec-item-title">${esc(rec.title)}</span>
             </span>
-            <span class="rec-item-meta">${isLive ? 'не завершена' : esc(meta)}</span>
+            ${isLive ? `<span class="rec-item-meta">не завершена</span>` : ''}
           </button>
         `;
       }).join('');
     }
     body += `<div class="rec-divider"></div>`;
-    if (currentUrl) {
-      body += `<button type="button" class="rec-manual-btn" onclick="clearTalkRecording('${esc(l.id)}')">${icon('trash')}<span>Сбросить ссылку</span></button>`;
-    }
     body += `<button type="button" class="rec-manual-btn" onclick="switchTalkRecToManual('${esc(l.id)}')">${icon('pencil')}<span>Ввести ссылку вручную</span></button>`;
     return body;
   }
