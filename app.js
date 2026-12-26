@@ -1,11 +1,11 @@
 /* ============================================================================
-   ((квантtouch)) v2.6.0 — Core Controller
+   ((квантtouch)) v2.6.1 — Core Controller
    ============================================================================ */
 
 (() => {
   'use strict';
 
-  const REQUIRED_SCRIPT_VERSION = '2.6.0';
+  const REQUIRED_SCRIPT_VERSION = '2.6.1';
   const B24_CHAT_SUPPORT = 'chat2915753'; // Поддержка: педагоги и админы
   const B24_CHAT_ZERO = 'chat2916055';    // Поддержка: новые клиенты + нулевые уроки
   const isZeroLessonText = (s) => /нулев|(?<![\p{L}\p{N}])0\s*(?:-?[йы]|урок)|урок\s*0(?![\p{L}\p{N}])/iu.test(String(s || ''));
@@ -137,8 +137,12 @@
     items: [],
     openedAt: 0,
     timer: null,
+    seq: 0,
+    lastHtml: '',
     labels: {}
   };
+
+  const REC_STOP_WORDS = new Set(['урок', 'группа', 'курс', 'модуль', 'онлайн', 'занятие', 'индив', 'индивы', 'online', 'lesson']);
 
   function stopRecPickerPoll() {
     if (recPickerState.timer) {
@@ -149,6 +153,7 @@
 
   function resetRecPicker(lessonId = null) {
     stopRecPickerPoll();
+    recPickerState.seq++;
     recPickerState.lessonId = lessonId;
     recPickerState.open = false;
     recPickerState.manual = false;
@@ -156,6 +161,7 @@
     recPickerState.error = null;
     recPickerState.items = [];
     recPickerState.openedAt = 0;
+    recPickerState.lastHtml = '';
   }
 
   function scoreTalkRecording(rec, l) {
@@ -164,7 +170,7 @@
     const rawTokens = `${l.entityName || ''} ${l.title || ''}`
       .toLowerCase()
       .split(/[^\p{L}\p{N}]+/u)
-      .filter((t) => t.length >= 3);
+      .filter((t) => t.length >= 3 && !REC_STOP_WORDS.has(t));
     const seen = new Set();
     let score = 0;
     for (const t of rawTokens) {
@@ -177,10 +183,9 @@
       if (!Number.isNaN(d.getTime())) {
         const recMin = d.getHours() * 60 + d.getMinutes();
         const diffStart = Math.abs(recMin - l.startMin);
-        const diffEnd = l.endMin != null ? Math.abs(recMin - l.endMin) : diffStart;
-        const bestDiff = Math.min(diffStart, diffEnd);
-        if (bestDiff <= 30) score += 5;
-        else if (bestDiff <= 90) score += 2;
+        if (diffStart <= 25) score += 6;
+        else if (diffStart <= 65) score += 3;
+        else if (diffStart <= 120) score += 1;
       }
     }
     return score;
@@ -194,23 +199,23 @@
 
   function renderRecPickerMenuHtml(l, currentUrl) {
     if (recPickerState.loading && !recPickerState.items.length) {
-      return `<div class="rec-status-row"><i class="ph-bold ph-circle-notch icon icon-inline kv-spin" aria-hidden="true"></i><span>Загрузка записей…</span></div>`;
+      return `<div class="rec-status-row" role="status" aria-live="polite">${icon('spinner').replace('icon-inline', 'icon-inline kv-spin')}<span>Загрузка записей…</span></div>`;
     }
     let body = '';
-    if (recPickerState.error) {
-      body += `<div class="rec-status-row">${icon('tri-alert')}<span>${esc(recPickerState.error)}</span></div>`;
+    if (recPickerState.error && !recPickerState.items.length) {
+      body += `<div class="rec-status-row" role="alert">${icon('tri-alert')}<span>${esc(recPickerState.error)}</span></div>`;
     } else if (!recPickerState.items.length) {
-      body += `<div class="rec-status-row"><span>За этот день записей в Контур.Толке пока нет</span></div>`;
+      body += `<div class="rec-status-row" role="status" aria-live="polite"><span>За этот день записей в Контур.Толке пока нет</span></div>`;
     } else {
       const scored = recPickerState.items
         .map((r) => ({ rec: r, score: scoreTalkRecording(r, l) }))
         .sort((a, b) => {
           if (b.score !== a.score) return b.score - a.score;
-          return String(b.rec.createdDate || '').localeCompare(String(a.rec.createdDate || ''));
+          return new Date(b.rec.createdDate || 0).getTime() - new Date(a.rec.createdDate || 0).getTime();
         });
       const bestScore = scored[0]?.score || 0;
       body += scored.map(({ rec, score }, idx) => {
-        const isBest = idx === 0 && bestScore > 0;
+        const isBest = idx === 0 && bestScore >= 10;
         const isLive = rec.status && rec.status !== 'complete';
         const isSel = currentUrl && currentUrl === rec.url;
         const timeStr = formatRecTime(rec.createdDate);
@@ -219,34 +224,38 @@
         const cls = ['rec-item', isBest ? 'is-best' : '', isSel ? 'is-selected' : '', isLive ? 'is-live' : ''].filter(Boolean).join(' ');
         const leadIcon = isLive
           ? `<span class="rec-item-live" title="Запись ещё идёт или обрабатывается">${icon('rec')}</span>`
-          : (isBest ? `<span class="rec-item-star" title="Самая подходящая запись">${icon('star')}</span>` : icon('video'));
+          : (isBest ? `<span class="rec-item-star" title="Самая подходящая запись" aria-label="Самая подходящая запись">${icon('star')}</span>` : icon('video'));
         return `
-          <button type="button" class="${cls}" onclick="selectTalkRecording('${esc(l.id)}','${esc(rec.id)}')">
+          <button type="button" class="${cls}" role="option" aria-selected="${isSel ? 'true' : 'false'}" data-rec-select="${esc(l.id)}" data-rec-id="${esc(rec.id)}">
             <span class="rec-item-main">
               ${leadIcon}
               <span class="rec-item-title">${esc(rec.title)}</span>
             </span>
-            <span class="rec-item-meta">${isLive ? 'идёт запись' : esc(meta)}</span>
+            <span class="rec-item-meta">${isLive ? 'не завершена' : esc(meta)}</span>
           </button>
         `;
       }).join('');
-      if (recPickerState.loading) {
-        body += `<div class="rec-status-row" style="padding:6px 12px;font-size:12px;"><i class="ph-bold ph-circle-notch icon icon-inline kv-spin" aria-hidden="true"></i><span>Обновление списка…</span></div>`;
-      }
     }
     body += `<div class="rec-divider"></div>`;
+    if (currentUrl) {
+      body += `<button type="button" class="rec-manual-btn" onclick="clearTalkRecording('${esc(l.id)}')">${icon('trash')}<span>Сбросить ссылку</span></button>`;
+    }
     body += `<button type="button" class="rec-manual-btn" onclick="switchTalkRecToManual('${esc(l.id)}')">${icon('pencil')}<span>Ввести ссылку вручную</span></button>`;
     return body;
   }
 
-  function updateRecPickerDom(lessonId) {
+  function updateRecPickerDom(lessonId, force = false) {
     const l = lessons.find((x) => x.id === lessonId);
     if (!l) return;
     const menu = document.getElementById('rec-picker-menu');
     if (menu) {
       const draft = getDraft(lessonId);
-      const currentUrl = (draft.videoUrl || l.crm?.videoUrl || '').trim();
-      menu.innerHTML = renderRecPickerMenuHtml(l, currentUrl);
+      const currentUrl = (draft.videoUrl !== undefined ? draft.videoUrl : (l.crm?.videoUrl || '')).trim();
+      const nextHtml = renderRecPickerMenuHtml(l, currentUrl);
+      if (force || nextHtml !== recPickerState.lastHtml) {
+        recPickerState.lastHtml = nextHtml;
+        menu.innerHTML = nextHtml;
+      }
     }
   }
 
@@ -271,50 +280,62 @@
     if (!store.settings.talkUrl) {
       recPickerState.loading = false;
       recPickerState.error = 'Сначала укажите ссылку на Контур.Толк в настройках';
-      updateRecPickerDom(lessonId);
+      updateRecPickerDom(lessonId, true);
       return;
     }
-    recPickerState.loading = true;
-    if (!silent) recPickerState.error = null;
-    updateRecPickerDom(lessonId);
+    const mySeq = ++recPickerState.seq;
+    recPickerState.loading = !silent;
+    if (!silent) {
+      recPickerState.error = null;
+      updateRecPickerDom(lessonId, true);
+    }
     const res = await callBridge('LIST_TALK_RECS', { talkUrl: store.settings.talkUrl, date: l.date }, 15000);
-    if (!recPickerState.open || recPickerState.lessonId !== lessonId) return;
+    if (mySeq !== recPickerState.seq || !recPickerState.open || recPickerState.lessonId !== lessonId) return;
     recPickerState.loading = false;
     if (!res?.ok) {
-      recPickerState.error = res?.error || 'Не удалось загрузить записи из Контур.Толка';
-    } else {
-      recPickerState.error = null;
-      recPickerState.items = Array.isArray(res.recordings) ? res.recordings : [];
-      recPickerState.items.forEach((r) => {
-        if (r.url && r.title) recPickerState.labels[r.url] = r.title;
-      });
+      if (!silent || !recPickerState.items.length) {
+        recPickerState.error = res?.error || 'Не удалось загрузить записи из Контур.Толка';
+      }
+      updateRecPickerDom(lessonId, false);
+      if (!res?.authRequired) scheduleRecPickerPoll(lessonId);
+      return;
     }
-    updateRecPickerDom(lessonId);
+    recPickerState.error = null;
+    recPickerState.items = Array.isArray(res.recordings) ? res.recordings : [];
+    recPickerState.items.forEach((r) => {
+      if (r.url && r.title) recPickerState.labels[r.url] = r.title;
+    });
+    updateRecPickerDom(lessonId, false);
     scheduleRecPickerPoll(lessonId);
   }
 
   function buildRecordingFieldHtml(l, draft) {
-    const currentUrl = (draft.videoUrl || l.crm?.videoUrl || '').trim();
+    const currentUrl = (draft.videoUrl !== undefined ? draft.videoUrl : (l.crm?.videoUrl || '')).trim();
     const isThisPicker = recPickerState.lessonId === l.id;
     if (isThisPicker && recPickerState.manual) {
       return `
         <div class="expanded-footer-comment">
           <label class="field-label" for="lesson-rec-input">Ссылка на запись</label>
-          <input class="kv-input pill" id="lesson-rec-input" value="${esc(currentUrl)}" placeholder="Вставьте ссылку на запись Контур.Толк" oninput="updateLessonVideoUrl('${esc(l.id)}', this.value)">
+          <div class="rec-manual-row">
+            <input class="kv-input pill" id="lesson-rec-input" value="${esc(currentUrl)}" placeholder="Вставьте ссылку на запись Контур.Толк" oninput="updateLessonVideoUrl('${esc(l.id)}', this.value)">
+            <button type="button" class="pill-btn ghost" onclick="backToTalkRecPicker('${esc(l.id)}')">К списку</button>
+          </div>
         </div>
       `;
     }
     const isOpen = isThisPicker && recPickerState.open;
     const labelText = currentUrl ? (recPickerState.labels[currentUrl] || currentUrl) : 'Выбрать…';
+    const menuHtml = isOpen ? renderRecPickerMenuHtml(l, currentUrl) : '';
+    if (isOpen) recPickerState.lastHtml = menuHtml;
     return `
       <div class="expanded-footer-comment">
-        <label class="field-label">Ссылка на запись</label>
+        <label class="field-label" for="rec-picker-trigger">Ссылка на запись</label>
         <div class="rec-picker ${isOpen ? 'open' : ''}">
-          <button type="button" class="rec-trigger ${currentUrl ? 'has-value' : ''}" aria-expanded="${isOpen ? 'true' : 'false'}" onclick="toggleTalkRecPicker('${esc(l.id)}')">
+          <button id="rec-picker-trigger" type="button" class="rec-trigger ${currentUrl ? 'has-value' : ''}" title="${esc(currentUrl || 'Выбрать запись из Контур.Толка')}" aria-haspopup="listbox" aria-expanded="${isOpen ? 'true' : 'false'}" ${isOpen ? 'aria-controls="rec-picker-menu"' : ''} onclick="toggleTalkRecPicker('${esc(l.id)}')">
             <span class="rec-trigger-label">${esc(labelText)}</span>
             <i class="ph-bold ph-caret-down icon icon-inline icon-chevron" aria-hidden="true"></i>
           </button>
-          ${isOpen ? `<div id="rec-picker-menu" class="rec-menu" role="listbox">${renderRecPickerMenuHtml(l, currentUrl)}</div>` : ''}
+          ${isOpen ? `<div id="rec-picker-menu" class="rec-menu" role="listbox">${menuHtml}</div>` : ''}
         </div>
       </div>
     `;
@@ -1803,7 +1824,7 @@
         ${icon('quiz', 'action')}
         <h2 class="modal-title">${esc(title)}</h2>
       </div>
-      <div style="font-size:15px;line-height:1.5;opacity:.92;margin-bottom:18px;">${esc(bodyText)}</div>
+      <div style="font-size:15px;line-height:1.5;opacity:.92;margin-bottom:18px;white-space:pre-line;">${esc(bodyText)}</div>
       <div style="display:flex;justify-content:flex-end;">
         <button class="pill-btn white" type="button" data-dialog-close>Понятно</button>
       </div>
@@ -1872,6 +1893,15 @@
 
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape' && modalStack.length > 0) {
+      const top = modalStack[modalStack.length - 1];
+      if (recPickerState.open && recPickerState.lessonId && top?.id === `lesson-${recPickerState.lessonId}`) {
+        recPickerState.open = false;
+        recPickerState.seq++;
+        stopRecPickerPoll();
+        rerenderExpandedLesson(recPickerState.lessonId);
+        setTimeout(() => document.getElementById('rec-picker-trigger')?.focus(), 20);
+        return;
+      }
       popModal();
     }
   });
@@ -2080,7 +2110,8 @@
       const stillOpen = modalStack.some((m) => m.id === `lesson-${lessonId}`);
       const activeTag = document.activeElement?.tagName;
       const userTyping = activeTag === 'INPUT' || activeTag === 'TEXTAREA' || activeTag === 'SELECT';
-      if (stillOpen && !userTyping) rerenderExpandedLesson(lessonId);
+      const recMenuOpen = recPickerState.open && recPickerState.lessonId === lessonId;
+      if (stillOpen && !userTyping && !recMenuOpen) rerenderExpandedLesson(lessonId);
       else if (ind) { ind.textContent = 'Сохранено'; ind.classList.remove('visible'); }
     } else if (ind) {
       ind.textContent = 'Сохранено';
@@ -3274,16 +3305,28 @@
     updateLessonVideoUrl: (lessonId, val) => {
       touchDraft(lessonId).videoUrl = val;
       schedulePersistStore(document.getElementById('lesson-save-ind'));
-      if (!val.trim() && recPickerState.lessonId === lessonId && recPickerState.manual) {
-        recPickerState.manual = false;
-        recPickerState.open = false;
-        stopRecPickerPoll();
-        rerenderExpandedLesson(lessonId);
-      }
+    },
+    backToTalkRecPicker: (lessonId) => {
+      stopRecPickerPoll();
+      recPickerState.lessonId = lessonId;
+      recPickerState.manual = false;
+      recPickerState.open = false;
+      rerenderExpandedLesson(lessonId);
+      setTimeout(() => document.getElementById('rec-picker-trigger')?.focus(), 20);
+    },
+    clearTalkRecording: (lessonId) => {
+      stopRecPickerPoll();
+      recPickerState.open = false;
+      recPickerState.manual = false;
+      touchDraft(lessonId).videoUrl = '';
+      persistStore(document.getElementById('lesson-save-ind'));
+      rerenderExpandedLesson(lessonId);
+      showToast('Ссылка на запись сброшена');
     },
     toggleTalkRecPicker: (lessonId) => {
       if (recPickerState.lessonId === lessonId && recPickerState.open) {
         recPickerState.open = false;
+        recPickerState.seq++;
         stopRecPickerPoll();
         rerenderExpandedLesson(lessonId);
         return;
@@ -3299,6 +3342,7 @@
     },
     switchTalkRecToManual: (lessonId) => {
       stopRecPickerPoll();
+      recPickerState.seq++;
       recPickerState.lessonId = lessonId;
       recPickerState.open = false;
       recPickerState.manual = true;
@@ -3307,7 +3351,7 @@
     },
     selectTalkRecording: async (lessonId, recId) => {
       const rec = recPickerState.items.find((r) => r.id === recId);
-      if (!rec) return;
+      if (!rec) { showToast('Список записей обновился — выберите запись ещё раз'); return; }
       if (rec.status && rec.status !== 'complete') {
         openInfoModal(
           'Запись ещё не завершена',
@@ -3315,19 +3359,26 @@
         );
         return;
       }
-      stopRecPickerPoll();
-      recPickerState.open = false;
-      recPickerState.manual = false;
-      recPickerState.labels[rec.url] = rec.title;
-      touchDraft(lessonId).videoUrl = rec.url;
-      persistStore(document.getElementById('lesson-save-ind'));
-      rerenderExpandedLesson(lessonId);
-      showToast('Проверяем доступ к записи…');
-      const res = await callBridge('ENABLE_TALK_REC_ACCESS', { talkUrl: store.settings.talkUrl, recId: rec.id }, 15000);
-      if (res?.ok) {
-        showToast(res.accessUpdated ? 'Ссылка выбрана, доступ открыт для всех по ссылке' : 'Ссылка выбрана и вставлена');
-      } else {
-        showToast(res?.error || 'Ссылка вставлена, но проверьте доступ в Контур.Толке вручную');
+      if (pendingActions.has(`rec-sel-${lessonId}`)) return;
+      pendingActions.add(`rec-sel-${lessonId}`);
+      try {
+        stopRecPickerPoll();
+        recPickerState.seq++;
+        recPickerState.open = false;
+        recPickerState.manual = false;
+        recPickerState.labels[rec.url] = rec.title;
+        touchDraft(lessonId).videoUrl = rec.url;
+        persistStore(document.getElementById('lesson-save-ind'));
+        rerenderExpandedLesson(lessonId);
+        showToast('Проверяем доступ к записи…');
+        const res = await callBridge('ENABLE_TALK_REC_ACCESS', { talkUrl: store.settings.talkUrl, recId: rec.id }, 15000);
+        if (res?.ok) {
+          showToast(res.accessUpdated ? 'Ссылка выбрана, доступ открыт для всех по ссылке' : 'Ссылка выбрана и вставлена');
+        } else {
+          showToast(res?.error ? `Ссылка вставлена, но: ${res.error}` : 'Ссылка вставлена — проверьте доступ к записи в Контур.Толке вручную');
+        }
+      } finally {
+        pendingActions.delete(`rec-sel-${lessonId}`);
       }
     },
     grabLatestTalkRecording: async (lessonId) => {
@@ -4216,6 +4267,11 @@
 
     // Delegated handlers for data-* attributes (prevents apostrophe/quote breakout in inline onclick)
     document.addEventListener('click', (e) => {
+      const recItem = e.target.closest?.('[data-rec-select]');
+      if (recItem) {
+        window.selectTalkRecording(recItem.dataset.recSelect || '', recItem.dataset.recId || '');
+        return;
+      }
       const noLessonsBtn = e.target.closest?.('[data-ticket-no-lessons]');
       if (noLessonsBtn) {
         openNewTicketModal({
