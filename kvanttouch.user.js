@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         ((квантtouch))
 // @namespace    https://moveonwasd.github.io/kvanttouch/
-// @version      2.6.0
+// @version      2.6.1
 // @description  Мост для синхронизации AlfaCRM, ERP Квантастика, Контур.Толк и Битрикс24 в едином интерфейсе ((квантtouch))
 // @author       Kvantastica
 // @updateURL    https://moveonwasd.github.io/kvanttouch/kvanttouch.user.js
@@ -31,7 +31,7 @@
     'use strict';
 
     const host = window.location.hostname;
-    const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info.script) ? GM_info.script.version : '2.6.0';
+    const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info.script) ? GM_info.script.version : '2.6.1';
     const STORE_KEY = 'kvant_touch_store_v2';
 
     const CRM_BASE = 'https://codeclassonline.s20.online';
@@ -969,21 +969,34 @@
                     return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
                 };
                 const jsonHdr = { 'Accept': 'application/json' };
-                const listRes = await gmRequest({ url: `${talkOrigin}/api/recordings?skip=0&top=50&initiator=true`, expectJson: true, headers: jsonHdr });
-                if (listRes.status === 401 || listRes.status === 403) {
+                const [mineRes, allRes] = await Promise.all([
+                    gmRequest({ url: `${talkOrigin}/api/recordings?skip=0&top=50&initiator=true`, expectJson: true, headers: jsonHdr }),
+                    gmRequest({ url: `${talkOrigin}/api/recordings?skip=0&top=50&initiator=false`, expectJson: true, headers: jsonHdr })
+                ]);
+                if (mineRes.authRequired || allRes.authRequired || mineRes.status === 401 || mineRes.status === 403 || allRes.status === 401 || allRes.status === 403) {
                     send('ACTION_RESULT', { ok: false, authRequired: true, error: 'Не выполнен вход в Контур.Толк' }, requestId);
                     return;
                 }
-                if (!listRes.ok || !Array.isArray(listRes.data?.recordings)) {
-                    send('ACTION_RESULT', { ok: false, error: listRes.error || 'Не удалось загрузить список записей из Контур.Толка' }, requestId);
+                const combinedMap = new Map();
+                for (const resObj of [mineRes, allRes]) {
+                    if (resObj.ok && Array.isArray(resObj.data?.recordings)) {
+                        for (const r of resObj.data.recordings) {
+                            if (r && /^[A-Za-z0-9_-]+$/.test(String(r.id || '')) && !combinedMap.has(String(r.id))) {
+                                combinedMap.set(String(r.id), r);
+                            }
+                        }
+                    }
+                }
+                if (!mineRes.ok && !allRes.ok) {
+                    send('ACTION_RESULT', { ok: false, error: mineRes.error || allRes.error || 'Не удалось загрузить список записей из Контур.Толка' }, requestId);
                     return;
                 }
-                const mapped = listRes.data.recordings
-                    .filter((r) => r && r.id)
+                const mapped = Array.from(combinedMap.values())
                     .filter((r) => !targetDate || toLocalISO(r.createdDate) === targetDate)
+                    .sort((a, b) => new Date(b.createdDate || 0).getTime() - new Date(a.createdDate || 0).getTime())
                     .map((r) => ({
                         id: String(r.id),
-                        title: String(r.title || 'Без названия').trim(),
+                        title: String(r.title || '').trim() || 'Без названия',
                         createdDate: String(r.createdDate || ''),
                         duration: Number(r.duration) || 0,
                         status: String(r.status || '').toLowerCase(),
@@ -1006,7 +1019,7 @@
                 const jsonHdr = { 'Accept': 'application/json' };
                 const getAccess = async () => gmRequest({ url: accessUrl, expectJson: true, headers: jsonHdr });
                 const cur = await getAccess();
-                if (cur.status === 401 || cur.status === 403) {
+                if (cur.authRequired || cur.status === 401 || cur.status === 403) {
                     send('ACTION_RESULT', { ok: false, authRequired: true, error: 'Не выполнен вход в Контур.Толк' }, requestId);
                     return;
                 }
@@ -1029,6 +1042,10 @@
                         headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
                         data: JSON.stringify(bodyObj)
                     });
+                    if (patchRes.authRequired || patchRes.status === 401 || patchRes.status === 403) {
+                        send('ACTION_RESULT', { ok: false, authRequired: true, url: recUrl, error: 'Не выполнен вход в Контур.Толк' }, requestId);
+                        return;
+                    }
                     if (patchRes.ok || patchRes.status === 200 || patchRes.status === 204) {
                         const verify = await getAccess();
                         if (verify.ok && verify.data?.linkAccess?.scope === 'global') {
@@ -1090,6 +1107,9 @@
                             headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
                             data: JSON.stringify(bodyObj)
                         });
+                        if (patchRes.authRequired || patchRes.status === 401 || patchRes.status === 403) {
+                            return { ok: false, authRequired: true, url: recUrl, error: 'Не выполнен вход в Контур.Толк' };
+                        }
                         if (patchRes.ok || patchRes.status === 200 || patchRes.status === 204) {
                             const verify = await getAccess();
                             if (verify.ok && verify.data?.linkAccess?.scope === 'global') {
