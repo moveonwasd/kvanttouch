@@ -1478,43 +1478,45 @@ textarea:focus-visible {
 .lesson-skeleton {
   display: flex;
   align-items: center;
-  gap: 20px;
+  gap: 22px;
   margin: 0 24px;
-  padding: 20px 24px;
+  padding: 20px 26px;
+  min-height: 118px;
   border-radius: var(--radius-card);
-  background: var(--surface-card);
-  opacity: 0.72;
+  background: rgba(75, 0, 130, 0.24);
+  border: 1px solid rgba(246, 233, 255, 0.04);
 }
 .skel-logo,
 .skel-bar,
 .skel-action {
-  background: linear-gradient(90deg, rgba(246, 233, 255, 0.08) 25%, rgba(246, 233, 255, 0.18) 50%, rgba(246, 233, 255, 0.08) 75%);
+  background: linear-gradient(90deg, rgba(246, 233, 255, 0.04) 25%, rgba(246, 233, 255, 0.09) 50%, rgba(246, 233, 255, 0.04) 75%);
   background-size: 220% 100%;
-  animation: skelShimmer 1.4s ease-in-out infinite;
+  animation: skelShimmer 1.6s ease-in-out infinite;
 }
 .skel-logo {
   width: 78px;
-  height: 54px;
-  border-radius: 10px;
+  height: 78px;
+  border-radius: 12px;
   flex-shrink: 0;
 }
 .skel-lines {
   display: flex;
   flex-direction: column;
-  gap: 9px;
+  justify-content: space-between;
+  gap: 11px;
   flex: 1;
 }
 .skel-bar {
-  height: 12px;
-  border-radius: 6px;
+  height: 13px;
+  border-radius: 7px;
 }
-.skel-sm { width: 34%; height: 11px; }
-.skel-lg { width: 58%; height: 16px; }
-.skel-xs { width: 22%; height: 11px; }
+.skel-sm { width: 32%; height: 12px; }
+.skel-lg { width: 52%; height: 18px; }
+.skel-xs { width: 20%; height: 12px; }
 .skel-action {
-  width: 26px;
-  height: 26px;
-  border-radius: 50%;
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
   flex-shrink: 0;
 }
 @keyframes skelShimmer {
@@ -1551,7 +1553,8 @@ textarea:focus-visible {
     padding-left: 8px;
     padding-right: 8px;
   }
-  .lesson-card {
+  .lesson-card,
+  .lesson-skeleton {
     margin: 0 8px;
     padding: 16px 18px;
   }
