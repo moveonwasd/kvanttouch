@@ -1933,19 +1933,26 @@
     const f = s.form;
     const totalNow = Number(st.coinsTotal) || 0;
     const delta = calcKkModalDelta(s);
-    const totalLine = delta === 0
+    const lessonAfter = baseLessonCoins + delta;
+    const totalBefore = totalNow - baseLessonCoins;
+    const totalAfter = totalNow + delta;
+    const totalLine = lessonAfter === 0 && delta === 0
       ? `<strong>${totalNow} КК</strong>`
-      : `${totalNow} КК → <strong>${totalNow + delta} КК</strong> (${delta > 0 ? '+' : ''}${delta})`;
+      : `${totalBefore} КК → <strong>${totalAfter} КК</strong> (${lessonAfter >= 0 ? '+' : ''}${lessonAfter} за урок)`;
 
     const itemRow = (it) => {
       if (it.type === 'toggle') {
         const active = Boolean(f[it.key]);
         return `<div class="kk-item"><span>${esc(it.label)}</span><button class="kk-toggle ${active ? 'active' : ''}" type="button" aria-pressed="${active}" onclick="toggleKkField('${esc(l.id)}','${esc(st.cid)}','${it.key}')">${it.value} КК</button></div>`;
       }
-      const val = Number(f[it.key] || 0);
+      const deltaVal = Number(f[it.key] || 0);
       const existing = it.mapsTo ? 0 : Number(s.constCoins[it.key] || 0);
-      const sub = existing ? ` <span class="kk-sub">(+${existing})</span>` : '';
-      return `<div class="kk-item"><span>${esc(it.label)}${sub}</span><div class="kk-control"><button class="kk-round" type="button" onclick="stepKkCounter('${esc(l.id)}','${esc(st.cid)}','${it.key}',-1)" aria-label="Уменьшить">${icon('minus')}</button><span class="kk-value kk-num">${val}</span><button class="kk-round" type="button" onclick="stepKkCounter('${esc(l.id)}','${esc(st.cid)}','${it.key}',1)" aria-label="Увеличить">${icon('plus')}</button></div></div>`;
+      const displayed = existing + deltaVal;
+      const hint = it.mapsTo
+        ? ` <span class="kk-sub">(в устные)</span>`
+        : (deltaVal !== 0 ? ` <span class="kk-sub">(${deltaVal > 0 ? '+' : ''}${deltaVal})</span>` : '');
+      const pillStyle = displayed > 0 ? 'background:var(--surface-active);color:var(--ink-dark);font-weight:700;' : '';
+      return `<div class="kk-item"><span>${esc(it.label)}${hint}</span><div class="kk-control"><button class="kk-round" type="button" ${displayed <= 0 ? 'disabled' : ''} onclick="stepKkCounter('${esc(l.id)}','${esc(st.cid)}','${it.key}',-1)" aria-label="Уменьшить">${icon('minus')}</button><span class="kk-value kk-num" style="${pillStyle}">${displayed}</span><button class="kk-round" type="button" onclick="stepKkCounter('${esc(l.id)}','${esc(st.cid)}','${it.key}',1)" aria-label="Увеличить">${icon('plus')}</button></div></div>`;
     };
 
     return `
@@ -2492,8 +2499,10 @@
       const l = lessons.find((x) => x.id === lessonId);
       const st = l?.students.find((s) => s.cid === cid);
       if (!l || !st || !kkModalState || kkModalState.lessonId !== lessonId || kkModalState.cid !== cid) return;
+      const existing = key === 'otherTask' ? 0 : Number(kkModalState.constCoins?.[key] || 0);
       const cur = Number(kkModalState.form[key] || 0);
-      kkModalState.form[key] = Math.max(0, cur + delta);
+      const minDelta = -existing;
+      kkModalState.form[key] = Math.max(minDelta, cur + delta);
       refreshTopModal(`kk-${cid}`, (p) => { p.innerHTML = buildKkHtml(l, st); });
     },
     setKkHomework: (lessonId, cid, v) => {
