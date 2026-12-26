@@ -2167,9 +2167,9 @@
 
   function openNewTicketModal(prefill = {}) {
     const type = prefill.type && ISSUE_TYPES[prefill.type] ? prefill.type : 'no_lessons';
-    const group = prefill.group || (lessons[0]?.entityName || '');
+    const group = prefill.group || '';
     const student = prefill.student || '';
-    const targetLesson = prefill.lesson || lessons.find((x) => x.entityName === group) || null;
+    const targetLesson = prefill.lesson || (group ? lessons.find((x) => x.entityName === group) : null) || null;
     const date = prefill.date || targetLesson?.date || selectedDate;
     const extra = { onlyInErp: prefill.onlyInErp || null, onlyInCrm: prefill.onlyInCrm || null, lesson: prefill.lesson || null, date };
     if (type === 'roster_mismatch' && !extra.onlyInErp && !extra.onlyInCrm) {
@@ -2196,8 +2196,10 @@
   function generateTicketText(type, group, student, extra = {}) {
     const meta = ISSUE_TYPES[type] || ISSUE_TYPES.other;
     const dayTag = extra.date && extra.date !== getTodayISO() ? `Урок на ${formatTicketDayLabel(extra.date)}\n` : '';
-    if (type === 'no_lessons') return `${dayTag}${group}\n${student}\nзакончились занятия (0 ост.), передайте в продление, пожалуйста`;
-    if (type === 'frozen_came') return `${dayTag}${group}\n${student}\nпришёл(ла) на занятие, но стоит заморозка. Снимите, пожалуйста`;
+    const header = [group, student].filter(Boolean).join('\n');
+    const headBlock = header ? `${header}\n` : '';
+    if (type === 'no_lessons') return `${dayTag}${headBlock}закончились занятия (0 ост.), передайте в продление, пожалуйста`;
+    if (type === 'frozen_came') return `${dayTag}${headBlock}пришёл(ла) на занятие, но стоит заморозка. Снимите, пожалуйста`;
     if (type === 'roster_mismatch') {
       const lines = [group || ''].filter(Boolean);
       const onlyErp = extra.onlyInErp || [];
@@ -2223,6 +2225,29 @@
     const d = activeTicketDraft;
     const meta = ISSUE_TYPES[d.type] || ISSUE_TYPES.other;
     const isNonToday = Boolean(d.date && d.date !== getTodayISO());
+
+    const groupNames = [];
+    const seenGroups = new Set();
+    lessons.forEach((l) => {
+      if (l.entityName && !seenGroups.has(l.entityName)) {
+        seenGroups.add(l.entityName);
+        groupNames.push(l.entityName);
+      }
+    });
+    if (d.group && !seenGroups.has(d.group)) groupNames.unshift(d.group);
+
+    const matchedLesson = d.group ? lessons.find((l) => l.entityName === d.group) : null;
+    const studentPool = matchedLesson ? (matchedLesson.students || []) : lessons.flatMap((l) => l.students || []);
+    const studentNames = [];
+    const seenStudents = new Set();
+    studentPool.forEach((s) => {
+      if (s?.name && !seenStudents.has(s.name)) {
+        seenStudents.add(s.name);
+        studentNames.push(s.name);
+      }
+    });
+    if (d.student && !seenStudents.has(d.student)) studentNames.unshift(d.student);
+
     return `
       <div class="modal-header">
         ${icon('ticket-plus', 'action')}
@@ -2233,8 +2258,14 @@
         <select class="reason-select" aria-label="Тип обращения" onchange="changeTicketDraftType(this.value)">
           ${Object.entries(ISSUE_TYPES).map(([k, v]) => `<option value="${k}" ${d.type === k ? 'selected' : ''}>${esc(v.label)}</option>`).join('')}
         </select>
-        ${meta.needsGroup ? `<input class="kv-input pill" aria-label="Группа" value="${esc(d.group)}" placeholder="Группа" oninput="updateTicketDraftField('group', this.value)">` : ''}
-        ${meta.needsStudent ? `<input class="kv-input pill" aria-label="Ученик" value="${esc(d.student)}" placeholder="Ученик" oninput="updateTicketDraftField('student', this.value)">` : ''}
+        ${meta.needsGroup ? `<select class="reason-select" aria-label="Группа или урок" onchange="updateTicketDraftField('group', this.value)">
+          <option value="" ${!d.group ? 'selected' : ''}>Выберите группу / урок</option>
+          ${groupNames.map((g) => `<option value="${esc(g)}" ${d.group === g ? 'selected' : ''}>${esc(g)}</option>`).join('')}
+        </select>` : ''}
+        ${meta.needsStudent ? `<select class="reason-select" aria-label="Ученик" onchange="updateTicketDraftField('student', this.value)">
+          <option value="" ${!d.student ? 'selected' : ''}>Выберите ученика</option>
+          ${studentNames.map((s) => `<option value="${esc(s)}" ${d.student === s ? 'selected' : ''}>${esc(s)}</option>`).join('')}
+        </select>` : ''}
         ${meta.fixedChat ? `<div class="new-ticket-chat-pill">Чат: ${esc(meta.fixedChat)}</div>` : ''}
       </div>
       <div style="position:relative;margin-bottom:20px;">
@@ -3146,6 +3177,16 @@
     updateTicketDraftField: (field, val) => {
       if (!activeTicketDraft) return;
       activeTicketDraft[field] = val;
+      if (field === 'group') {
+        const matched = val ? lessons.find((l) => l.entityName === val) : null;
+        if (matched && Array.isArray(matched.students)) {
+          if (matched.students.length === 1) {
+            activeTicketDraft.student = matched.students[0].name || '';
+          } else if (activeTicketDraft.student && !matched.students.some((s) => s.name === activeTicketDraft.student)) {
+            activeTicketDraft.student = '';
+          }
+        }
+      }
       if (!activeTicketDraft.textManual) {
         activeTicketDraft.text = generateTicketText(
           activeTicketDraft.type,
@@ -3153,8 +3194,12 @@
           activeTicketDraft.student,
           activeTicketDraft.extra || {}
         );
+      }
+      if (field === 'group') {
+        refreshTopModal('new-ticket', (p) => { p.innerHTML = buildNewTicketHtml(); });
+      } else {
         const ta = document.getElementById('ticket-draft-text');
-        if (ta) ta.value = activeTicketDraft.text;
+        if (ta && !activeTicketDraft.textManual) ta.value = activeTicketDraft.text;
       }
     },
     submitNewTicket: async () => {
