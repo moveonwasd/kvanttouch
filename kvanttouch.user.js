@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         ((квантtouch))
 // @namespace    https://moveonwasd.github.io/kvanttouch/
-// @version      2.3.1
+// @version      2.3.2
 // @description  Мост для синхронизации AlfaCRM, ERP Квантастика, Контур.Толк и Битрикс24 в едином интерфейсе ((квантtouch))
 // @author       Kvantastica
 // @updateURL    https://moveonwasd.github.io/kvanttouch/kvanttouch.user.js
@@ -31,7 +31,7 @@
     'use strict';
 
     const host = window.location.hostname;
-    const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info.script) ? GM_info.script.version : '2.3.1';
+    const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info.script) ? GM_info.script.version : '2.3.2';
     const STORE_KEY = 'kvant_touch_store_v2';
 
     const CRM_BASE = 'https://codeclassonline.s20.online';
@@ -450,6 +450,7 @@
                 if (settled || !newVal || newVal.reqId !== reqId) return;
                 settled = true;
                 cleanup();
+                try { GM_setValue('kvant_erp_res_v2', null); } catch (e) {}
                 resolve(newVal.result);
             });
 
@@ -490,10 +491,13 @@
             page++;
             const nextRes = await gmRequest({ url: nextUrl, expectJson: true, validate: isErpValid, headers: erpHeaders });
             if (!nextRes.ok) {
-                return { ok: false, partial: true, error: `Ошибка загрузки стр. ${page} ERP`, data: res.data };
+                return { ok: true, partial: true, error: `Ошибка загрузки стр. ${page} ERP`, data: res.data };
             }
             res.data.data = list.concat(nextRes.data.data || []);
             res.data.links = nextRes.data.links;
+        }
+        if (res.data?.links?.next) {
+            return { ok: true, partial: true, error: 'Загружены не все страницы ERP', data: res.data };
         }
         return res;
     }
@@ -872,21 +876,13 @@
     }
 
     async function erpSaveCoins(userId, journalId, formObj) {
-        return erpApiWithFallback('SAVE_COINS', { userId, journalId, form: formObj }, async () => {
-            // Fresh read existing coins list before submitting
-            await gmRequest({
-                url: `${ERP_BASE}/api/admin/coin/list/user/${userId}/journal/${journalId}`,
-                expectJson: true,
-                headers: erpHeaders
-            });
-            return gmRequest({
-                method: 'POST',
-                url: `${ERP_BASE}/api/admin/coin/add-form`,
-                data: JSON.stringify({ form: formObj, user_id: userId, journal_id: journalId }),
-                expectJson: true,
-                headers: { ...erpHeaders, 'Content-Type': 'application/json' }
-            });
-        });
+        return erpApiWithFallback('SAVE_COINS', { userId, journalId, form: formObj }, () => gmRequest({
+            method: 'POST',
+            url: `${ERP_BASE}/api/admin/coin/add-form`,
+            data: JSON.stringify({ form: formObj, user_id: userId, journal_id: journalId }),
+            expectJson: true,
+            headers: { ...erpHeaders, 'Content-Type': 'application/json' }
+        }));
     }
 
     async function bitrixCall(webhookBase, method, params) {
@@ -900,13 +896,17 @@
             return { ok: false, error: 'Недопустимый метод API Б24' };
         }
         const clean = webhookBase.replace(/\/+$/, '');
-        return gmRequest({
+        const res = await gmRequest({
             method: 'POST',
             url: `${clean}/${method}.json`,
             data: JSON.stringify(params || {}),
             expectJson: true,
             headers: { 'Content-Type': 'application/json' }
         });
+        if (res.ok && res.data?.error) {
+            return { ok: false, error: res.data.error_description || res.data.error, data: res.data };
+        }
+        return res;
     }
 
     // -------------------------------------------------------------------------
@@ -1175,8 +1175,8 @@
                         return;
                     }
                     GM_setValue('kvant_erp_req_v2', null);
-                    if (claimReq(req.reqId)) {
-                        await handleErpBridge(req);
+                    if (claimReq(pending.reqId)) {
+                        await handleErpBridge(pending);
                     }
                 } catch (e) {
                     console.warn('[kvanttouch] Invalid #kvant_sync= payload', e);
@@ -1199,7 +1199,7 @@
     // -------------------------------------------------------------------------
     // ROLE 3: KONTUR.TALK (*.ktalk.ru)
     // -------------------------------------------------------------------------
-    else if (host.endsWith('ktalk.ru')) {
+    else if (host === 'ktalk.ru' || host.endsWith('.ktalk.ru')) {
         const hash = window.location.hash || '';
 
         // 3A. Auto-grab latest recording link from /content/artifacts/recordings
@@ -1231,7 +1231,12 @@
             let capturedUrl = null;
             const saveIfUrl = (txt) => {
                 const s = String(txt || '').trim();
-                if (/^https?:\/\//i.test(s)) capturedUrl = s;
+                try {
+                    const u = new URL(s);
+                    if (u.protocol === 'https:' && (u.hostname === 'ktalk.ru' || u.hostname.endsWith('.ktalk.ru') || u.pathname.includes('/recordings'))) {
+                        capturedUrl = u.href;
+                    }
+                } catch (e) {}
             };
             try {
                 const uw = typeof unsafeWindow !== 'undefined' ? unsafeWindow : window;
@@ -1304,10 +1309,13 @@
                 if (step === 0) {
                     const accessBtn = findElByText('button, a', /access settings|настройки доступа|share|поделиться/i);
                     if (accessBtn) { console.log('[kvanttouch] ktalk step 0 -> 2 (accessBtn found)'); accessBtn.click(); step = 2; return; }
+                    const isLiveOrProcessing = (el) => {
+                        const txt = (el?.closest('article, [role="button"], li, div')?.textContent || el?.textContent || '').trim();
+                        return /(идёт запись|запись идёт|записывается|обрабатывается|processing)/i.test(txt);
+                    };
                     const recLink = document.querySelector('a[href*="/content/artifacts/recordings/"], a[href*="/recordings/"]');
                     if (recLink && recLink.offsetParent !== null) {
-                        const recText = (recLink.closest('article, [role="button"], li, div')?.textContent || recLink.textContent || '');
-                        if (/\b(recording|идёт запись|записывается|live|обрабатывается|processing)\b/i.test(recText) && !/\b\d{1,2}:\d{2}\b/.test(recText)) {
+                        if (isLiveOrProcessing(recLink)) {
                             clearInterval(iv);
                             finishGrab({ ok: false, error: 'Запись ещё идёт — сначала остановите её в Контур.Толке' });
                             return;
@@ -1318,9 +1326,18 @@
                         return;
                     }
                     const card = Array.from(document.querySelectorAll('article, [role="button"], div')).find((el) =>
-                        el.offsetParent !== null && /\b(today|yesterday|сегодня|вчера)\b/i.test(el.textContent || '') && el.querySelector('img, canvas, [style*="border-radius"]') && el.clientWidth > 180 && el.clientWidth < 460
+                        el.offsetParent !== null && /\b(today|yesterday)\b|сегодня|вчера/i.test(el.textContent || '') && el.querySelector('img, canvas, [style*="border-radius"]') && el.clientWidth > 180 && el.clientWidth < 460
                     );
-                    if (card) { console.log('[kvanttouch] ktalk step 0 -> 1 (card clicked)'); card.click(); step = 1; }
+                    if (card) {
+                        if (isLiveOrProcessing(card)) {
+                            clearInterval(iv);
+                            finishGrab({ ok: false, error: 'Запись ещё идёт — сначала остановите её в Контур.Толке' });
+                            return;
+                        }
+                        console.log('[kvanttouch] ktalk step 0 -> 1 (card clicked)');
+                        card.click();
+                        step = 1;
+                    }
                 } else if (step === 1) {
                     const accessBtn = findElByText('button, a', /access settings|настройки доступа|share|поделиться|доступ/i);
                     if (accessBtn) { console.log('[kvanttouch] ktalk step 1 -> 2 (accessBtn clicked)'); accessBtn.click(); step = 2; return; }
