@@ -2751,16 +2751,20 @@
       const l = lessons.find((x) => x.id === lessonId);
       if (!l || pendingActions.has(`absent-${lessonId}`)) return;
       const crmStudents = l.students.filter((st) => st.inCrm);
-      const absent = crmStudents.filter((st) => !st.paused && !getStudentDraft(l, st).present).map((st) => st.name);
+      const activeCrm = crmStudents.filter((st) => !st.paused);
+      const absent = activeCrm.filter((st) => !getStudentDraft(l, st).present).map((st) => st.name);
       const frozen = crmStudents.filter((st) => st.paused).map((st) => st.name);
+      const nobodyCame = activeCrm.length > 0 && absent.length === activeCrm.length;
+      const isIndiv = l.type === 'individual' || activeCrm.length === 1;
       const isZero = isZeroLessonText(l.title) || isZeroLessonText(l.erp?.lessonTitle) || isZeroLessonText(l.entityName);
       const dialogId = isZero ? B24_CHAT_ZERO : B24_CHAT_SUPPORT;
       const chatName = isZero ? 'Поддержка: новые клиенты + нулевые уроки' : 'Поддержка: педагоги и админы';
-      const lines = [
-        `${l.entityName} (${l.startTime})`,
-        'Отсутствуют:',
-        ...(absent.length ? absent.map((n) => `— ${n}`) : ['— все на месте'])
-      ];
+      const lines = [`${l.entityName} (${l.startTime})`];
+      if (nobodyCame) {
+        lines.push(isIndiv ? 'Не подключается на индив, поищите, пожалуйста' : 'Никто не подключается, поищите, пожалуйста');
+      } else {
+        lines.push('Отсутствуют:', ...(absent.length ? absent.map((n) => `— ${n}`) : ['— все на месте']));
+      }
       if (frozen.length) {
         lines.push('', 'На заморозке:', ...frozen.map((n) => `— ${n}`));
       }
