@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         ((квантtouch))
 // @namespace    https://moveonwasd.github.io/kvanttouch/
-// @version      2.6.8
+// @version      2.6.10
 // @description  Мост для синхронизации AlfaCRM, ERP Квантастика, Контур.Толк и Битрикс24 в едином интерфейсе ((квантtouch))
 // @author       Kvantastica
 // @updateURL    https://moveonwasd.github.io/kvanttouch/kvanttouch.user.js
@@ -31,7 +31,7 @@
     'use strict';
 
     const host = window.location.hostname;
-    const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info.script) ? GM_info.script.version : '2.6.8';
+    const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info.script) ? GM_info.script.version : '2.6.10';
     const STORE_KEY = 'kvant_touch_store_v2';
 
     const CRM_BASE = 'https://codeclassonline.s20.online';
@@ -612,8 +612,8 @@
             if (!el.name || el.disabled) return;
             if (el.type === 'submit' || el.type === 'button' || el.type === 'reset') return;
             if (overridesFn && overridesFn(el, fd) === true) return;
-            // SAFETY: Never send empty customer_ids/client_ids from Select2/AJAX fields (wipes students in AlfaCRM!)
-            if (/\[?(customer_ids|client_ids)\]?(\[\])?$/i.test(el.name)) {
+            // SAFETY: Never send empty customer_ids/client_ids/group_ids from Select2/AJAX fields (wipes students in AlfaCRM!)
+            if (/\[?(customer_ids|client_ids|group_ids)\]?(\[\])?$/i.test(el.name)) {
                 if (el.tagName === 'SELECT' && el.multiple) {
                     if (!el.selectedOptions || el.selectedOptions.length === 0) return;
                 } else if (!String(el.value || '').trim()) {
@@ -734,12 +734,40 @@
             return false;
         });
 
+        // CRITICAL SAFETY: Preserve/refuse empty customer_ids & group_ids so AlfaCRM never wipes students to "(пусто)"
+        const allFieldNames = Array.from(form.querySelectorAll('input, select, textarea')).map((el) => el.name || '');
+        const hasCustField = allFieldNames.find((n) => /\[?(customer_ids|client_ids)\]?(\[\])?$/i.test(n));
+        const hasGroupField = allFieldNames.find((n) => /\[?group_ids\]?(\[\])?$/i.test(n));
+        const sentCustIds = Array.from(fd.keys()).filter((k) => /\[?(customer_ids|client_ids)\]?(\[\])?$/i.test(k)).flatMap((k) => fd.getAll(k)).filter(Boolean);
+        const sentGroupIds = Array.from(fd.keys()).filter((k) => /\[?group_ids\]?(\[\])?$/i.test(k)).flatMap((k) => fd.getAll(k)).filter(Boolean);
+        const numericCids = Object.keys(studentMap).filter((cid) => /^\d+$/.test(cid));
+
+        if (hasCustField && sentCustIds.length === 0 && numericCids.length > 0) {
+            // Re-attach known CRM student IDs so AlfaCRM preserves the roster
+            numericCids.forEach((cid) => fd.append(hasCustField, cid));
+            console.warn('[kvanttouch] crmConductLesson restored missing customer_ids:', hasCustField, numericCids);
+        }
+
+        const finalCustIds = Array.from(fd.keys()).filter((k) => /\[?(customer_ids|client_ids)\]?(\[\])?$/i.test(k)).flatMap((k) => fd.getAll(k)).filter(Boolean);
+        const finalGroupIds = Array.from(fd.keys()).filter((k) => /\[?group_ids\]?(\[\])?$/i.test(k)).flatMap((k) => fd.getAll(k)).filter(Boolean);
+
         console.log('[kvanttouch] crmConductLesson POST fields:', {
             lessonId,
             keys: Array.from(new Set(Array.from(fd.keys()))),
-            customerIds: fd.getAll('Lesson[customer_ids][]').concat(fd.getAll('Lesson[customer_ids]')),
+            hasCustField: hasCustField || null,
+            hasGroupField: hasGroupField || null,
+            finalCustIds,
+            finalGroupIds,
             hasAttends: Array.from(fd.keys()).some((k) => k.includes('details_attends'))
         });
+
+        // Hard refuse: never submit lesson/update if both customer_ids and group_ids are missing when students exist
+        if ((hasCustField || hasGroupField) && finalCustIds.length === 0 && finalGroupIds.length === 0 && numericCids.length > 0) {
+            return {
+                ok: false,
+                error: 'Остановлено для безопасности: форма CRM не вернула список учеников/группы. Проведите урок вручную в AlfaCRM.'
+            };
+        }
 
         const postRes = await gmRequest({
             method: 'POST',
