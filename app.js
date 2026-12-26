@@ -562,14 +562,22 @@
     const t = String(crmTopic || '').trim();
     if (!t) return false;
     if (!erp) return true;
-    const norm = (s) => String(s || '').trim().toLowerCase().replace(/\s+/g, ' ');
-    const nt = norm(t);
-    const rawErp = norm(erp.lessonTitle);
-    const cleanErp = norm(cleanErpTitle(erp));
+    const stripWrapper = (s) => String(s || '')
+      .replace(/^Урок\s*\(\s*\d+\s+из\s+\d+\s*\)\s*:?\s*/i, '')
+      .replace(/^\(\s*\d+\s+из\s+\d+\s*\)\s*:?\s*/i, '')
+      .replace(/^Отработка\s+/i, '')
+      .trim()
+      .toLowerCase()
+      .replace(/\s+/g, ' ');
+    const nt = stripWrapper(t);
+    const rawErp = stripWrapper(erp.lessonTitle);
+    const cleanErp = stripWrapper(cleanErpTitle(erp));
     if (rawErp && nt === rawErp) return false;
     if (cleanErp && nt === cleanErp) return false;
-    const cleanCrm = norm(cleanErpTitle({ lessonTitle: t }));
+    const cleanCrm = stripWrapper(cleanErpTitle({ lessonTitle: t }));
     if (cleanErp && cleanCrm === cleanErp) return false;
+    // Also match when raw CRM topic ends with clean ERP title after a colon (e.g. "Course: 1 урок")
+    if (cleanErp && nt.endsWith(`: ${cleanErp}`)) return false;
     return true;
   }
 
