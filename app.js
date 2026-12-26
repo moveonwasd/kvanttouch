@@ -5,7 +5,7 @@
 (() => {
   'use strict';
 
-  const REQUIRED_SCRIPT_VERSION = '2.3.2';
+  const REQUIRED_SCRIPT_VERSION = '2.3.3';
   const B24_CHAT_SUPPORT = 'chat2915753'; // Поддержка: педагоги и админы
   const B24_CHAT_ZERO = 'chat2916055';    // Поддержка: новые клиенты + нулевые уроки
   const isZeroLessonText = (s) => /нулев|(?:\b0\s*(?:-?[йы]|урок)|урок\s*0\b)/i.test(String(s || ''));
