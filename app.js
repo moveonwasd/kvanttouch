@@ -1256,7 +1256,9 @@
       return;
     }
     if (!lessons.length) {
-      container.innerHTML = `<div class="empty-state">${lastLoadError ? esc(lastLoadError) : 'На этот день нет уроков!'}</div>`;
+      container.innerHTML = lastLoadError
+        ? `<div class="empty-state" style="display:flex;flex-direction:column;align-items:center;gap:14px;"><span>${esc(lastLoadError)}</span><button class="pill-btn ghost" type="button" onclick="fetchToday()">Попробовать ещё раз</button></div>`
+        : `<div class="empty-state">На этот день нет уроков!</div>`;
       return;
     }
 
