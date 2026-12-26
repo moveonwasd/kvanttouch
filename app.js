@@ -1,5 +1,5 @@
 /* ============================================================================
-   ((квантtouch)) v2.6.8 — Core Controller
+   ((квантtouch)) v2.6.9 — Core Controller
    ============================================================================ */
 
 (() => {
@@ -1747,6 +1747,8 @@
     }
   }
 
+  const pendingKkPromises = new Map(); // cid -> Promise
+
   async function saveKkSnapshotToErp(snapshot) {
     if (!snapshot) return;
     const { lessonId, cid } = snapshot;
@@ -1778,25 +1780,30 @@
     rerenderExpandedLesson(lessonId);
 
     pendingActions.add(`kk-${cid}`);
-    try {
-      console.log('[kvanttouch] saveKkToErp before:', snapshot.constCoins, 'sending:', payloadForm);
-      const res = await callBridge('ERP_SAVE_COINS', { userId: st.erpUserId, journalId: st.erpJournalId, form: payloadForm });
-      if (res?.ok) {
-        showToast('Кодкоины сохранены в ERP');
-        return;
+    const savePromise = (async () => {
+      try {
+        console.log('[kvanttouch] saveKkToErp before:', snapshot.constCoins, 'sending:', payloadForm);
+        const res = await callBridge('ERP_SAVE_COINS', { userId: st.erpUserId, journalId: st.erpJournalId, form: payloadForm });
+        if (res?.ok) {
+          showToast('Кодкоины сохранены в ERP');
+          return;
+        }
+        // Roll back optimistic update on failure
+        st.coinsLesson = prevLessonCoins;
+        st.coinsTotal = prevTotalCoins;
+        if (rawDetail) {
+          rawDetail.coinsLesson = prevLessonCoins;
+          rawDetail.coinsTotal = prevTotalCoins;
+        }
+        rerenderExpandedLesson(lessonId);
+        showToast(`Не удалось сохранить в ERP: ${res?.error || 'ошибка'}`);
+      } finally {
+        pendingActions.delete(`kk-${cid}`);
+        if (pendingKkPromises.get(cid) === savePromise) pendingKkPromises.delete(cid);
       }
-      // Roll back optimistic update on failure
-      st.coinsLesson = prevLessonCoins;
-      st.coinsTotal = prevTotalCoins;
-      if (rawDetail) {
-        rawDetail.coinsLesson = prevLessonCoins;
-        rawDetail.coinsTotal = prevTotalCoins;
-      }
-      rerenderExpandedLesson(lessonId);
-      showToast(`Не удалось сохранить в ERP: ${res?.error || 'ошибка'}`);
-    } finally {
-      pendingActions.delete(`kk-${cid}`);
-    }
+    })();
+    pendingKkPromises.set(cid, savePromise);
+    await savePromise;
   }
 
   function openInfoModal(title, bodyText) {
@@ -2308,8 +2315,15 @@
     kkModalState = { lessonId, cid, loading: true, error: null, constCoins: {}, form: {} };
     refreshTopModal(`kk-${cid}`, (p) => { p.innerHTML = buildKkHtml(l, st); });
 
+    // Always wait for any in-flight save for this student so we NEVER read stale constCoins
+    const inflightSave = pendingKkPromises.get(cid);
+    if (inflightSave) {
+      try { await inflightSave; } catch (e) {}
+      if (!kkModalState || kkModalState.lessonId !== lessonId || kkModalState.cid !== cid) return;
+    }
+
     const res = await callBridge('ERP_LIST_COINS', { userId: st.erpUserId, journalId: st.erpJournalId });
-    if (!kkModalState || kkModalState.cid !== cid) return;
+    if (!kkModalState || kkModalState.lessonId !== lessonId || kkModalState.cid !== cid) return;
     if (res?.ok && res.data && typeof res.data.result === 'object' && res.data.result !== null) {
       const raw = res.data.result;
       console.log('[kvanttouch] loadKk raw from ERP:', { userId: st.erpUserId, journalId: st.erpJournalId, raw });
