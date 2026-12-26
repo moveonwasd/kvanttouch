@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         ((квантtouch))
 // @namespace    https://moveonwasd.github.io/kvanttouch/
-// @version      2.2.6
+// @version      2.2.8
 // @description  Мост для синхронизации AlfaCRM, ERP Квантастика, Контур.Толк и Битрикс24 в едином интерфейсе ((квантtouch))
 // @author       Kvantastica
 // @updateURL    https://moveonwasd.github.io/kvanttouch/kvanttouch.user.js
@@ -31,7 +31,7 @@
     'use strict';
 
     const host = window.location.hostname;
-    const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info.script) ? GM_info.script.version : '2.2.6';
+    const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info.script) ? GM_info.script.version : '2.2.8';
     const STORE_KEY = 'kvant_touch_store_v2';
 
     const CRM_BASE = 'https://codeclassonline.s20.online';
@@ -609,6 +609,8 @@
             if (overridesFn && overridesFn(el, fd) === true) return;
             if (el.type === 'checkbox' || el.type === 'radio') {
                 if (el.checked) fd.append(el.name, el.value || '1');
+            } else if (el.tagName === 'SELECT' && el.multiple) {
+                Array.from(el.selectedOptions).forEach((opt) => fd.append(el.name, opt.value || ''));
             } else {
                 fd.append(el.name, el.value || '');
             }
@@ -654,32 +656,9 @@
     }
 
     async function crmCancelWithNote(lessonId, noteText) {
-        if (noteText) {
-            const formRes = await gmRequest({
-                url: `${CRM_BASE}/teacher/1/calendar/update?id=${lessonId}`,
-                expectJson: false,
-                xhr: true,
-                headers: crmHeaders
-            });
-            if (!formRes.ok) return formRes;
-            const doc = new DOMParser().parseFromString(formRes.text, 'text/html');
-            const form = doc.querySelector('form');
-            if (form) {
-                const fd = serializeForm(form, (el, out) => {
-                    if (el.name.endsWith('[note]')) { out.append(el.name, noteText); return true; }
-                    return false;
-                });
-                const postRes = await gmRequest({
-                    method: 'POST',
-                    url: resolveUrl(CRM_BASE, form.getAttribute('action'), `/teacher/1/calendar/update?id=${lessonId}`),
-                    data: fd.toString(),
-                    xhr: true,
-                    headers: { ...crmHeaders, 'Content-Type': 'application/x-www-form-urlencoded' }
-                });
-                const checked = checkCrmAjaxResponse(postRes);
-                if (!checked.ok) return checked;
-            }
-        }
+        // SAFETY: Do NOT POST /teacher/1/calendar/update here — its Select2/multi-select
+        // customer_ids[] / group_ids[] fields wipe students from the lesson in AlfaCRM.
+        // Only change lesson status directly, identical to native AlfaCRM cancel action.
         return crmChangeStatus(lessonId, 2);
     }
 
