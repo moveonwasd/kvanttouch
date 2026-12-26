@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         ((квантtouch))
 // @namespace    https://moveonwasd.github.io/kvanttouch/
-// @version      2.4.0
+// @version      2.4.1
 // @description  Мост для синхронизации AlfaCRM, ERP Квантастика, Контур.Толк и Битрикс24 в едином интерфейсе ((квантtouch))
 // @author       Kvantastica
 // @updateURL    https://moveonwasd.github.io/kvanttouch/kvanttouch.user.js
@@ -31,7 +31,7 @@
     'use strict';
 
     const host = window.location.hostname;
-    const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info.script) ? GM_info.script.version : '2.4.0';
+    const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info.script) ? GM_info.script.version : '2.4.1';
     const STORE_KEY = 'kvant_touch_store_v2';
 
     const CRM_BASE = 'https://codeclassonline.s20.online';
@@ -1388,10 +1388,15 @@
                             if (!url) {
                                 try { saveIfUrl(await navigator.clipboard.readText()); url = capturedUrl; } catch (e) {}
                             }
+                            if (!url && /^\/(?:content\/artifacts\/)?recordings\/[A-Za-z0-9_-]+\/?$/.test(window.location.pathname)) {
+                                saveIfUrl(window.location.origin + window.location.pathname.replace(/\/+$/, ''));
+                                url = capturedUrl;
+                                console.log('[kvanttouch] ktalk fallback to canonical location URL:', url);
+                            }
                             console.log('[kvanttouch] ktalk grab result url:', Boolean(url), 'location:', window.location.href);
                             clearInterval(iv);
                             if (url && /^https?:\/\//i.test(url)) finishGrab({ ok: true, url });
-                            else finishGrab({ ok: false, error: 'Не удалось перехватить ссылку из «Copy link» — проверьте консоль (F12)' });
+                            else finishGrab({ ok: false, error: 'Не удалось получить ссылку на запись — проверьте консоль (F12)' });
                         }, 800);
                     }
                 }
