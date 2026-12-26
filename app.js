@@ -5,7 +5,7 @@
 (() => {
   'use strict';
 
-  const REQUIRED_SCRIPT_VERSION = '2.2.8';
+  const REQUIRED_SCRIPT_VERSION = '2.3.1';
   const B24_CHAT_SUPPORT = 'chat2915753'; // Поддержка: педагоги и админы
   const B24_CHAT_ZERO = 'chat2916055';    // Поддержка: новые клиенты + нулевые уроки
   const isZeroLessonText = (s) => /нулев|(?:\b0\s*(?:-?[йы]|урок)|урок\s*0\b)/i.test(String(s || ''));
@@ -93,6 +93,7 @@
       streaks: {},      // studentName/id -> number
       streakMeta: {},   // studentName/id -> lastSeen timestamp
       absentSent: {},   // lessonId -> timestamp
+      absentPosts: {},  // lessonId -> { dialogId, messageId, sentAt, text, messages, unread }
       cacheMeta: { lastPrunedAt: 0 }
     };
   }
@@ -361,11 +362,18 @@
       }
     }
 
-    // 3. Sent absent-list timestamps: purge after ~2+ months
+    // 3. Sent absent-list timestamps & threads: purge after ~2+ months
     store.absentSent = store.absentSent || {};
     for (const [lid, ts] of Object.entries(store.absentSent)) {
       if (!ts || (now - ts) > CACHE_RETENTION_MS) {
         delete store.absentSent[lid];
+        changed = true;
+      }
+    }
+    store.absentPosts = store.absentPosts || {};
+    for (const [lid, post] of Object.entries(store.absentPosts)) {
+      if (!post || !post.sentAt || (now - post.sentAt) > CACHE_RETENTION_MS) {
+        delete store.absentPosts[lid];
         changed = true;
       }
     }
@@ -975,7 +983,7 @@
     // (b) canceled CRM lesson whose title/customers were wiped by AlfaCRM at exact same time (±5 min)
     for (const r of result) {
       if (!r.crm || r.erp) continue;
-      const crmLooksWiped = r.status === '2' && (!r.crm.title || r.crm.title === '(пусто)' || (r.crm.customers || []).length === 0);
+      const crmLooksWiped = (r.status === '2' || r.status === '3') && (!r.crm.title || r.crm.title === '(пусто)' || (r.crm.customers || []).length === 0);
       const timeOnlyCandidates = erpItems.filter((e) =>
         !usedErp.has(e.scheduleId) &&
         e.date === dateStr &&
@@ -1937,13 +1945,14 @@
           </div>
         </div>
         <div class="expanded-footer-row" style="gap:10px;flex-wrap:wrap;">
-          <button class="pill-btn ${sentAt ? 'ghost' : 'white'}" onclick="sendAbsentList('${esc(l.id)}')">${icon('chat')}<span>${absentBtnText}</span></button>
           ${(() => {
-            const absentTicket = (store.tickets || []).find((t) => t.absentForLessonId === l.id);
-            if (!absentTicket) return '';
-            const label = absentTicket.unread > 0 ? `Ответы (+${absentTicket.unread})` : 'Ответы';
-            const cls = absentTicket.unread > 0 ? 'white' : 'ghost';
-            return `<button class="pill-btn ${cls}" type="button" onclick="openTicketChat('${esc(absentTicket.id)}')">${icon('ticket')}<span>${label}</span></button>`;
+            const absentPost = store.absentPosts?.[l.id] || null;
+            if (absentPost || sentAt) {
+              const unread = Number(absentPost?.unread || 0);
+              const badge = unread > 0 ? `<span class="ticket-unread" style="position:static;margin-left:6px;">+${unread}</span>` : '';
+              return `<button class="pill-btn ${unread > 0 ? 'white' : 'ghost'}" type="button" onclick="openAbsentPostModal('${esc(l.id)}')">${icon('chat')}<span>${absentBtnText}</span>${badge}</button>`;
+            }
+            return `<button class="pill-btn white" type="button" onclick="sendAbsentList('${esc(l.id)}')">${icon('chat')}<span>${absentBtnText}</span></button>`;
           })()}
         </div>` : ''}
         ${footerActions.length ? `<div class="expanded-footer-actions">${footerActions.join('')}</div>` : ''}
@@ -2049,11 +2058,8 @@
       const deltaVal = Number(f[it.key] || 0);
       const existing = it.mapsTo ? 0 : Number(s.constCoins[it.key] || 0);
       const displayed = existing + deltaVal;
-      const hint = it.mapsTo
-        ? ` <span class="kk-sub">(в устные)</span>`
-        : (deltaVal !== 0 ? ` <span class="kk-sub">(${deltaVal > 0 ? '+' : ''}${deltaVal})</span>` : '');
       const pillStyle = displayed > 0 ? 'background:var(--surface-active);color:var(--ink-dark);font-weight:700;' : '';
-      return `<div class="kk-item"><span>${esc(it.label)}${hint}</span><div class="kk-control"><button class="kk-round" type="button" ${displayed <= 0 ? 'disabled' : ''} onclick="stepKkCounter('${esc(l.id)}','${esc(st.cid)}','${it.key}',-1)" aria-label="Уменьшить">${icon('minus')}</button><span class="kk-value kk-num" style="${pillStyle}">${displayed}</span><button class="kk-round" type="button" onclick="stepKkCounter('${esc(l.id)}','${esc(st.cid)}','${it.key}',1)" aria-label="Увеличить">${icon('plus')}</button></div></div>`;
+      return `<div class="kk-item"><span>${esc(it.label)}</span><div class="kk-control"><button class="kk-round" type="button" ${displayed <= 0 ? 'disabled' : ''} onclick="stepKkCounter('${esc(l.id)}','${esc(st.cid)}','${it.key}',-1)" aria-label="Уменьшить">${icon('minus')}</button><span class="kk-value kk-num" style="${pillStyle}">${displayed}</span><button class="kk-round" type="button" onclick="stepKkCounter('${esc(l.id)}','${esc(st.cid)}','${it.key}',1)" aria-label="Увеличить">${icon('plus')}</button></div></div>`;
     };
 
     return `
@@ -2364,33 +2370,120 @@
     `;
   }
 
-  async function syncTicketRepliesFromB24(ticketId) {
-    const t = store.tickets.find((x) => x.id === ticketId);
-    if (!t || !store.settings.b24Webhook || !t.b24DialogId || !t.b24MessageId) return;
+  function isB24ReplyToMessage(m, targetId, origText) {
+    if (!m || !targetId) return false;
+    const tid = String(targetId);
+    const params = m.params || {};
+    if (String(params.REPLY_ID || params.reply_id || '') === tid) return true;
+    if (Array.isArray(params.CONNECTOR_MID) && params.CONNECTOR_MID.map(String).includes(tid)) return true;
+    const txt = String(m.text || '');
+    if (txt.includes(`#${tid}`) || txt.includes(`MESSAGE_ID=${tid}`)) return true;
+    // Match Bitrix24 [QUOTE] block containing the first line of our post
+    if (/\[QUOTE\]|\[quote\]/.test(txt) && origText) {
+      const firstLine = String(origText).split('\n')[0].trim().slice(0, 32);
+      if (firstLine && firstLine.length >= 6 && txt.toLowerCase().includes(firstLine.toLowerCase())) return true;
+    }
+    return false;
+  }
+
+  async function fetchFilteredB24Replies(dialogId, baseMessageId, origText, knownIds) {
+    if (!store.settings.b24Webhook || !dialogId || !baseMessageId) return [];
     const res = await callBridge('B24_CALL', {
       webhook: store.settings.b24Webhook,
       method: 'im.dialog.messages.get',
-      params: { DIALOG_ID: t.b24DialogId, FIRST_ID: t.b24MessageId, LIMIT: 30 }
+      params: { DIALOG_ID: dialogId, FIRST_ID: baseMessageId, LIMIT: 40 }
     });
-    if (!res?.ok || !Array.isArray(res.data?.result?.messages)) return;
+    if (!res?.ok || !Array.isArray(res.data?.result?.messages)) return [];
     const usersMap = {};
     (res.data.result.users || []).forEach((u) => {
       usersMap[String(u.id)] = [u.first_name, u.last_name].filter(Boolean).join(' ') || u.name || 'Поддержка';
     });
+    return res.data.result.messages
+      .filter((m) => Number(m.id) > Number(baseMessageId) && !knownIds.has(String(m.id)) && isB24ReplyToMessage(m, baseMessageId, origText))
+      .sort((a, b) => Number(a.id) - Number(b.id))
+      .map((m) => {
+        const dt = m.date ? new Date(m.date) : new Date();
+        return {
+          b24Id: String(m.id),
+          self: false,
+          author: usersMap[String(m.author_id)] || 'Поддержка',
+          text: String(m.text || ''),
+          time: dt.toLocaleString('ru-RU', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' })
+        };
+      });
+  }
+
+  async function syncTicketRepliesFromB24(ticketId) {
+    const t = store.tickets.find((x) => x.id === ticketId);
+    if (!t || !store.settings.b24Webhook || !t.b24DialogId || !t.b24MessageId) return;
     const knownIds = new Set((t.messages || []).map((m) => String(m.b24Id || '')).filter(Boolean));
     knownIds.add(String(t.b24MessageId));
-    const fresh = res.data.result.messages
-      .filter((m) => Number(m.id) > Number(t.b24MessageId) && !knownIds.has(String(m.id)))
-      .sort((a, b) => Number(a.id) - Number(b.id));
+    const origText = t.messages?.[0]?.text || '';
+    const fresh = await fetchFilteredB24Replies(t.b24DialogId, t.b24MessageId, origText, knownIds);
     if (!fresh.length) return;
-    fresh.forEach((m) => {
-      const dt = m.date ? new Date(m.date) : new Date();
-      const timeStr = dt.toLocaleString('ru-RU', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
-      const authorName = usersMap[String(m.author_id)] || 'Поддержка';
-      t.messages.push({ b24Id: String(m.id), self: false, author: authorName, text: String(m.text || ''), time: timeStr });
-    });
+    t.messages.push(...fresh);
     persistStore();
     refreshTopModal(`chat-${t.id}`, (p) => { p.innerHTML = buildTicketChatHtml(t); });
+  }
+
+  async function syncAbsentPostReplies(lessonId, silent = false) {
+    const post = store.absentPosts?.[lessonId];
+    if (!post || !store.settings.b24Webhook || !post.dialogId || !post.messageId) return;
+    const knownIds = new Set((post.messages || []).map((m) => String(m.b24Id || '')).filter(Boolean));
+    knownIds.add(String(post.messageId));
+    const fresh = await fetchFilteredB24Replies(post.dialogId, post.messageId, post.text || '', knownIds);
+    if (!fresh.length) return;
+    post.messages = (post.messages || []).concat(fresh);
+    if (silent && !modalStack.some((m) => m.id === `absent-post-${lessonId}`)) {
+      post.unread = (Number(post.unread) || 0) + fresh.length;
+    }
+    persistStore();
+    refreshTopModal(`absent-post-${lessonId}`, (p) => { p.innerHTML = buildAbsentPostHtml(lessonId); });
+    if (modalStack.some((m) => m.id === `lesson-${lessonId}`)) {
+      const activeTag = document.activeElement?.tagName;
+      if (activeTag !== 'INPUT' && activeTag !== 'TEXTAREA') rerenderExpandedLesson(lessonId);
+    }
+  }
+
+  function buildAbsentPostHtml(lessonId) {
+    const post = store.absentPosts?.[lessonId];
+    const l = lessons.find((x) => x.id === lessonId);
+    if (!post) return `<div style="padding:20px 0;opacity:.8;">Пост об отсутствующих не найден.</div>`;
+    const msgs = (post.messages || []).map((m) => `
+      <div class="chat-msg ${m.self ? 'self' : 'other'}">
+        <div class="chat-author">${m.self ? 'Вы' : esc(m.author)}</div>
+        <div class="chat-bubble">${esc(m.text)}</div>
+        <div class="chat-time">${esc(m.time)}</div>
+      </div>
+    `).join('');
+    return `
+      <div class="modal-header">
+        ${icon('chat', 'action')}
+        <h2 class="modal-title">Отсутствующие${l ? ` — ${esc(l.entityName)}` : ''}</h2>
+        <button class="pill-btn ghost" type="button" style="margin-left:auto;" onclick="openExternal('https://b24-giokjj.bitrix24.ru/', 'tab')">${icon('external')}<span>Открыть в Б24</span></button>
+      </div>
+      <div class="chat-thread">${msgs}</div>
+      <div class="chat-reply-row">
+        <input id="absent-reply-input" class="kv-input pill" aria-label="Ответ в переписке" placeholder="Ответ..." onkeydown="if(event.key==='Enter')sendAbsentPostReply('${esc(lessonId)}')">
+        <button class="send-circle" type="button" onclick="sendAbsentPostReply('${esc(lessonId)}')" aria-label="Отправить ответ">${icon('send', 'action')}</button>
+      </div>
+    `;
+  }
+
+  function openAbsentPostModal(lessonId) {
+    const post = store.absentPosts?.[lessonId];
+    if (!post) {
+      showToast('История ответов для этого поста не сохранена');
+      return;
+    }
+    post.unread = 0;
+    persistStore();
+    if (modalStack.some((m) => m.id === `lesson-${lessonId}`)) {
+      const activeTag = document.activeElement?.tagName;
+      if (activeTag !== 'INPUT' && activeTag !== 'TEXTAREA') rerenderExpandedLesson(lessonId);
+    }
+    pushModal(`absent-post-${lessonId}`, '', buildAbsentPostHtml(lessonId));
+    syncAbsentPostReplies(lessonId, false);
   }
 
   function openTicketChat(ticketId) {
@@ -2652,7 +2745,7 @@
     onDateChange: (v) => { if (v) { selectedDate = v; fetchToday(); } },
     openHelpModal, openTicketsModal, openAttentionModal, openNewTicketModal, openRosterTicketForStudent,
     fetchToday,
-    openNewTicketFromWarning, openTicketChat, openSettingsModal, openLinksModal,
+    openNewTicketFromWarning, openTicketChat, openAbsentPostModal, openSettingsModal, openLinksModal,
     openEditLinkModal, openLessonModal, openKkModal, openStudentNoteModal, openExternal,
     openLessonMaterials: (id) => {
       const l = lessons.find((x) => x.id === id);
@@ -2845,11 +2938,6 @@
       persistStore(document.getElementById('lesson-save-ind'));
     },
     grabLatestTalkRecording: async (lessonId) => {
-      const l = lessons.find((x) => x.id === lessonId);
-      if (l?.viewMode === 'active') {
-        showToast('Урок ещё идёт — сначала завершите запись в Контур.Толке');
-        return;
-      }
       if (!store.settings.talkUrl) {
         showToast('Сначала укажите ссылку на Контур.Толк в настройках');
         openSettingsModal();
@@ -2966,27 +3054,24 @@
           }
           const b24MessageId = res.data?.result || null;
           const nowStr = new Date().toLocaleString('ru-RU', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
-          let existing = store.tickets.find((t) => t.absentForLessonId === l.id);
-          if (existing) {
-            existing.b24DialogId = dialogId;
-            existing.b24MessageId = b24MessageId;
-            existing.messages.push({ b24Id: b24MessageId ? String(b24MessageId) : undefined, self: true, author: 'Вы', text: msgText, time: nowStr });
+          store.absentPosts = store.absentPosts || {};
+          const existingPost = store.absentPosts[l.id];
+          if (existingPost) {
+            existingPost.dialogId = dialogId;
+            existingPost.messageId = b24MessageId;
+            existingPost.sentAt = Date.now();
+            existingPost.text = msgText;
+            existingPost.messages = existingPost.messages || [];
+            existingPost.messages.push({ b24Id: b24MessageId ? String(b24MessageId) : undefined, self: true, author: 'Вы', text: msgText, time: nowStr });
           } else {
-            store.tickets.unshift({
-              id: `t-abs-${Date.now()}`,
-              absentForLessonId: l.id,
-              type: 'other',
-              level: 'normal',
-              status: 'open',
-              date: l.date,
-              title: `Отсутствующие — ${l.entityName} (${l.startTime})`,
-              b24DialogId: dialogId,
-              b24MessageId,
-              sentToB24: true,
-              sourceWarningId: null,
+            store.absentPosts[l.id] = {
+              dialogId,
+              messageId: b24MessageId,
+              sentAt: Date.now(),
+              text: msgText,
               unread: 0,
               messages: [{ b24Id: b24MessageId ? String(b24MessageId) : undefined, self: true, author: 'Вы', text: msgText, time: nowStr }]
-            });
+            };
           }
           store.absentSent[l.id] = Date.now();
           persistStore();
@@ -3081,6 +3166,24 @@
             showToast(willCloseErp ? 'Урок отменён в CRM и закрыт в ERP' : 'Урок отменён в CRM');
             popModal();
             fetchToday();
+            if (l.erp?.lessonTitle) {
+              const fullErpTopic = String(l.erp.lessonTitle).trim();
+              const dayPrefix = l.date && l.date !== getTodayISO() ? `Урок на ${formatTicketDayLabel(l.date)}\n` : '';
+              const shiftText = `${dayPrefix}${l.entityName}\nУрок отменён, поправьте, пожалуйста, в ERP, чтобы следующий урок был ${fullErpTopic}`;
+              openConfirmModal({
+                title: 'Создать обращение «Смещение в ERP»?',
+                text: `Попросить админов/методистов сдвинуть расписание в ERP так, чтобы следующий урок был «${fullErpTopic}»?`,
+                confirmLabel: 'Создать обращение',
+                cancelLabel: 'Не нужно',
+                onConfirm: () => openNewTicketModal({
+                  type: 'wrong_lesson',
+                  group: l.entityName,
+                  lesson: l,
+                  date: l.date,
+                  text: shiftText
+                })
+              });
+            }
           } finally {
             pendingActions.delete(`cancel-${lessonId}`);
           }
@@ -3363,6 +3466,33 @@
         if (submitBtn) submitBtn.disabled = false;
       }
     },
+    sendAbsentPostReply: async (lessonId) => {
+      const post = store.absentPosts?.[lessonId];
+      const inp = document.getElementById('absent-reply-input');
+      const text = (inp?.value || '').trim();
+      if (!post || !text || pendingActions.has(`abs-reply-${lessonId}`)) return;
+      pendingActions.add(`abs-reply-${lessonId}`);
+      try {
+        if (store.settings.b24Webhook && post.dialogId) {
+          const res = await callBridge('B24_CALL', {
+            webhook: store.settings.b24Webhook,
+            method: 'im.message.add',
+            params: { DIALOG_ID: post.dialogId, MESSAGE: text, ...(post.messageId ? { REPLY_ID: post.messageId } : {}) }
+          });
+          if (!res?.ok) {
+            showToast(`Не удалось отправить в Б24: ${res?.error || 'ошибка'}`);
+            return;
+          }
+        }
+        const nowStr = new Date().toLocaleString('ru-RU', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+        post.messages = post.messages || [];
+        post.messages.push({ self: true, author: 'Вы', text, time: nowStr });
+        persistStore();
+        refreshTopModal(`absent-post-${lessonId}`, (p) => { p.innerHTML = buildAbsentPostHtml(lessonId); });
+      } finally {
+        pendingActions.delete(`abs-reply-${lessonId}`);
+      }
+    },
     sendTicketReply: async (id) => {
       const t = store.tickets.find((x) => x.id === id);
       const inp = document.getElementById('chat-reply-input');
@@ -3403,6 +3533,7 @@
         renderHeaderState();
         closeModalById(`chat-${id}`);
         refreshTopModal('tickets', (p) => { p.innerHTML = buildTicketsHtml(); });
+        if (t.absentForLessonId) rerenderExpandedLesson(t.absentForLessonId);
       };
       if (t.status === 'open' && t.sourceWarningId && pendingWarnings.some((w) => w.id === t.sourceWarningId)) {
         openConfirmModal({
@@ -3547,13 +3678,21 @@
       } else {
         renderLessons();
       }
-      // Also update live timer & progress bar in any open active lesson modal without losing input focus
+      // Also update live timer, progress bar, and planned->active transition in any open lesson modal without losing input focus
+      const activeTag = document.activeElement?.tagName;
+      const userTyping = activeTag === 'INPUT' || activeTag === 'TEXTAREA' || activeTag === 'SELECT';
       modalStack.forEach((m) => {
         if (!m.id.startsWith('lesson-')) return;
         const lid = m.id.slice('lesson-'.length);
         const l = lessons.find((x) => x.id === lid);
-        if (!l || l.viewMode !== 'active') return;
+        if (!l) return;
         const nowMin = now.getHours() * 60 + now.getMinutes();
+        const isNowActive = l.status === '1' && selectedDate === getTodayISO() && nowMin >= l.startMin && nowMin < l.endMin;
+        if (isNowActive && l.viewMode !== 'active') {
+          l.viewMode = 'active';
+          if (!userTyping) rerenderExpandedLesson(lid);
+        }
+        if (l.viewMode !== 'active') return;
         const timerEl = m.layer.querySelector('.expanded-footer-remaining');
         if (timerEl) {
           timerEl.textContent = `Осталось ${formatDuration(l.endMin - nowMin)}`;
@@ -3565,6 +3704,20 @@
         }
       });
     }, 15000);
+
+    // Silent live poll (~20s) for ERP student connections while a planned/active lesson card is open
+    setInterval(() => {
+      if (!bridgeConnected || document.visibilityState !== 'visible') return;
+      const openLesson = modalStack.find((m) => m.id.startsWith('lesson-'));
+      if (!openLesson) return;
+      const lid = openLesson.id.slice('lesson-'.length);
+      const l = lessons.find((x) => x.id === lid);
+      if (!l || l.status !== '1' || !l.erp?.scheduleId) return;
+      const activeTag = document.activeElement?.tagName;
+      if (activeTag === 'INPUT' || activeTag === 'TEXTAREA' || activeTag === 'SELECT') return;
+      syncLessonLiveOnOpen(lid);
+      if (store.absentPosts?.[lid]) syncAbsentPostReplies(lid, true);
+    }, 20000);
 
     let tries = 0;
     const t = setInterval(() => {
