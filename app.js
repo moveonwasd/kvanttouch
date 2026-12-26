@@ -119,6 +119,7 @@
   let modalStack = [];
   let reqSeq = 0;
   let fetchSeq = 0;
+  let lastVisibleFetchAt = Date.now();
   const pendingActions = new Set();
   const pendingCallbacks = new Map();
   let kkShowMore = false;
@@ -1265,6 +1266,8 @@
         const err = (!lastPayload.erpStudy?.ok ? lastPayload.erpStudy?.error : lastPayload.erpArchive?.error) || 'ошибка сети';
         const part = !lastPayload.erpStudy?.ok ? 'расписание ERP' : 'архив ERP';
         items.push(noticeRow(`Частично недоступна <strong>ERP</strong> (${part}: ${esc(err)}).`, noticeBtn('Повторить', 'fetchToday()')));
+      } else if (lastPayload.erpStudy?.partial || lastPayload.erpArchive?.partial) {
+        items.push(noticeRow('Загружены не все страницы <strong>ERP</strong> — часть уроков и проверок могла не подтянуться.', noticeBtn('Повторить', 'fetchToday()')));
       }
       if (!store.settings.talkUrl) {
         items.push(noticeRow('Не указана ссылка на <strong>Контур.Толк</strong>.', noticeBtn('Открыть настройки', 'openSettingsModal()')));
@@ -1883,8 +1886,10 @@
       const activeTag = document.activeElement?.tagName;
       const userTyping = activeTag === 'INPUT' || activeTag === 'TEXTAREA' || activeTag === 'SELECT';
       if (stillOpen && !userTyping) rerenderExpandedLesson(lessonId);
+      else if (ind) { ind.textContent = 'Сохранено'; ind.classList.remove('visible'); }
     } else if (ind) {
       ind.textContent = 'Сохранено';
+      ind.classList.remove('visible');
     }
   }
 
@@ -1901,11 +1906,6 @@
       }
       if (d.topicOverride) {
         d.topicOverride = '';
-        d.updatedAt = Date.now();
-        dirty = true;
-      }
-      if (!l.crm.videoUrl && d.videoUrl) {
-        d.videoUrl = '';
         d.updatedAt = Date.now();
         dirty = true;
       }
@@ -3845,12 +3845,18 @@
         if (!l.erp.flag || !l.erp.detail?.hasMaterials) {
           const meta = autoStartMaterialMeta.get(sid) || { count: 0, lastTryAt: 0 };
           if (meta.count >= 3 || (nowMs - meta.lastTryAt) < 5 * 60 * 1000) continue;
-          autoStartMaterialMeta.set(sid, { count: meta.count + 1, lastTryAt: nowMs });
+          const mySeq = fetchSeq;
           const live = await callBridge('FETCH_LESSON_LIVE', { crmId: null, scheduleId: sid }, 12000);
           if (live?.erpAuthRequired) { erpLivePollPausedForAuth = true; return; }
+          if (mySeq !== fetchSeq || selectedDate !== getTodayISO()) return;
+          if (!live?.erpUnreachable) {
+            autoStartMaterialMeta.set(sid, { count: meta.count + 1, lastTryAt: nowMs });
+          }
           const freshDetail = live?.erpDetail || null;
           if (freshDetail) {
-            l.erp.detail = { ...(l.erp.detail || {}), ...freshDetail };
+            const merged = { ...(l.erp.detail || {}), ...freshDetail };
+            l.erp.detail = merged;
+            if (lastPayload?.details) lastPayload.details[sid] = merged;
             if (freshDetail.flag !== undefined) l.erp.flag = Boolean(freshDetail.flag);
             if (freshDetail.startAt) l.erp.startAt = freshDetail.startAt;
             if (freshDetail.endAt) l.erp.endAt = freshDetail.endAt;
@@ -3859,7 +3865,9 @@
           if (!l.erp.detail?.hasMaterials) continue;
         }
 
+        const startSeq = fetchSeq;
         const res = await callBridge('ERP_START', { scheduleId: sid });
+        if (startSeq !== fetchSeq || selectedDate !== getTodayISO()) return;
         if (res?.ok) {
           autoStartAttempted.add(sid);
           l.erp.startAt = new Date().toISOString();
@@ -3979,6 +3987,7 @@
     });
     document.addEventListener('keydown', (e) => {
       if (e.key !== 'Enter' && e.key !== ' ') return;
+      if (e.target.closest?.('button, a, input, select, textarea')) return;
       const extCard = e.target.closest?.('[data-open-external]');
       if (extCard) {
         e.preventDefault();
@@ -3999,7 +4008,6 @@
     }, 220);
 
     // Re-sync schedule when returning from sleep/background tab or regaining internet
-    let lastVisibleFetchAt = Date.now();
     document.addEventListener('visibilitychange', () => {
       if (document.visibilityState === 'visible' && bridgeConnected && (Date.now() - lastVisibleFetchAt) > 180000) {
         lastVisibleFetchAt = Date.now();
