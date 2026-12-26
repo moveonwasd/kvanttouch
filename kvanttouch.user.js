@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         ((квантtouch))
 // @namespace    https://moveonwasd.github.io/kvanttouch/
-// @version      2.4.2
+// @version      2.5.0
 // @description  Мост для синхронизации AlfaCRM, ERP Квантастика, Контур.Толк и Битрикс24 в едином интерфейсе ((квантtouch))
 // @author       Kvantastica
 // @updateURL    https://moveonwasd.github.io/kvanttouch/kvanttouch.user.js
@@ -31,7 +31,7 @@
     'use strict';
 
     const host = window.location.hostname;
-    const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info.script) ? GM_info.script.version : '2.4.2';
+    const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info.script) ? GM_info.script.version : '2.5.0';
     const STORE_KEY = 'kvant_touch_store_v2';
 
     const CRM_BASE = 'https://codeclassonline.s20.online';
@@ -961,6 +961,75 @@
                     const u = new URL(payload?.talkUrl || talkOrigin);
                     if (u.protocol === 'https:' && u.hostname.endsWith('.ktalk.ru')) talkOrigin = u.origin;
                 } catch (e) {}
+
+                // Fast, 100% language-independent Kontur.Talk REST API path
+                const grabViaApi = async () => {
+                    const jsonHdr = { 'Accept': 'application/json' };
+                    let listRes = await gmRequest({ url: `${talkOrigin}/api/recordings?skip=0&top=5&initiator=true`, expectJson: true, headers: jsonHdr });
+                    if (listRes.status === 401 || listRes.status === 403) {
+                        return { ok: false, authRequired: true, error: 'Не выполнен вход в Контур.Толк' };
+                    }
+                    if (!listRes.ok || !Array.isArray(listRes.data?.recordings) || !listRes.data.recordings.length) {
+                        listRes = await gmRequest({ url: `${talkOrigin}/api/recordings?skip=0&top=5&initiator=false`, expectJson: true, headers: jsonHdr });
+                    }
+                    if (listRes.status === 401 || listRes.status === 403) {
+                        return { ok: false, authRequired: true, error: 'Не выполнен вход в Контур.Толк' };
+                    }
+                    if (!listRes.ok || !Array.isArray(listRes.data?.recordings)) return null;
+                    const latest = listRes.data.recordings[0];
+                    if (!latest?.id) {
+                        return { ok: false, error: 'В Контур.Толке не найдено записей' };
+                    }
+                    const recStatus = String(latest.status || '').toLowerCase();
+                    if (recStatus && recStatus !== 'complete') {
+                        return { ok: false, live: true, error: 'Запись ещё идёт или обрабатывается — сначала остановите её в Контур.Толке' };
+                    }
+                    const recId = String(latest.id);
+                    const recUrl = `${talkOrigin}/recordings/${encodeURIComponent(recId)}`;
+                    const accessUrl = `${talkOrigin}/api/recordings/${encodeURIComponent(recId)}/access`;
+
+                    const getAccess = async () => gmRequest({ url: accessUrl, expectJson: true, headers: jsonHdr });
+                    const cur = await getAccess();
+                    if (!cur.ok) return null;
+                    if (cur.data?.linkAccess?.scope === 'global') {
+                        console.log('[kvanttouch] ktalk API: already public:', recUrl);
+                        return { ok: true, url: recUrl, viaApi: true, accessUpdated: false };
+                    }
+
+                    const tryBodies = [
+                        { linkAccess: { scope: 'global' } },
+                        { userAccesses: cur.data?.userAccesses || [], linkAccess: { scope: 'global' } }
+                    ];
+                    for (const bodyObj of tryBodies) {
+                        const patchRes = await gmRequest({
+                            method: 'PATCH',
+                            url: accessUrl,
+                            headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
+                            data: JSON.stringify(bodyObj)
+                        });
+                        if (patchRes.ok || patchRes.status === 200 || patchRes.status === 204) {
+                            const verify = await getAccess();
+                            if (verify.ok && verify.data?.linkAccess?.scope === 'global') {
+                                console.log('[kvanttouch] ktalk API: public access enabled & verified:', recUrl);
+                                return { ok: true, url: recUrl, viaApi: true, accessUpdated: true };
+                            }
+                        }
+                    }
+                    console.warn('[kvanttouch] ktalk API: could not verify public access switch, falling back to UI tab');
+                    return null;
+                };
+
+                try {
+                    const apiResult = await grabViaApi();
+                    if (apiResult) {
+                        send('ACTION_RESULT', apiResult, requestId);
+                        return;
+                    }
+                } catch (e) {
+                    console.warn('[kvanttouch] ktalk API grab error, falling back to tab:', e);
+                }
+
+                // Fallback: open recordings tab if API call failed or schema changed
                 const reqId = `trec-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
                 let settled = false;
                 let bgTab = null;
