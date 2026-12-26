@@ -8,7 +8,7 @@
   const REQUIRED_SCRIPT_VERSION = '2.2.6';
   const B24_CHAT_SUPPORT = 'chat2915753'; // Поддержка: педагоги и админы
   const B24_CHAT_ZERO = 'chat2916055';    // Поддержка: новые клиенты + нулевые уроки
-  const isZeroLessonText = (s) => /нулев/i.test(String(s || ''));
+  const isZeroLessonText = (s) => /нулев|(?:\b0\s*(?:-?[йы]|урок)|урок\s*0\b)/i.test(String(s || ''));
   const LS_BACKUP_KEY = 'kvant_touch_store_v2_backup';
   const CACHE_RETENTION_MS = 65 * 24 * 60 * 60 * 1000;   // ~2+ months unused
   const EMPTY_DRAFT_TTL_MS = 7 * 24 * 60 * 60 * 1000;    // empty untouched drafts
@@ -1844,7 +1844,16 @@
             <button class="pill-btn ghost" type="button" onclick="grabLatestTalkRecording('${esc(l.id)}')">${icon('download')}<span>Взять последнюю из Толка</span></button>
           </div>
         </div>
-        <div class="expanded-footer-row"><button class="pill-btn ${sentAt ? 'ghost' : 'white'}" onclick="sendAbsentList('${esc(l.id)}')">${icon('chat')}<span>${absentBtnText}</span></button></div>` : ''}
+        <div class="expanded-footer-row" style="gap:10px;flex-wrap:wrap;">
+          <button class="pill-btn ${sentAt ? 'ghost' : 'white'}" onclick="sendAbsentList('${esc(l.id)}')">${icon('chat')}<span>${absentBtnText}</span></button>
+          ${(() => {
+            const absentTicket = (store.tickets || []).find((t) => t.absentForLessonId === l.id);
+            if (!absentTicket) return '';
+            const label = absentTicket.unread > 0 ? `Ответы (+${absentTicket.unread})` : 'Ответы';
+            const cls = absentTicket.unread > 0 ? 'white' : 'ghost';
+            return `<button class="pill-btn ${cls}" type="button" onclick="openTicketChat('${esc(absentTicket.id)}')">${icon('ticket')}<span>${label}</span></button>`;
+          })()}
+        </div>` : ''}
         ${footerActions.length ? `<div class="expanded-footer-actions">${footerActions.join('')}</div>` : ''}
         ${isActive ? `
           <div class="expanded-footer-remaining">Осталось ${formatDuration(l.endMin - nowMin)}</div>
@@ -2232,6 +2241,35 @@
     `;
   }
 
+  async function syncTicketRepliesFromB24(ticketId) {
+    const t = store.tickets.find((x) => x.id === ticketId);
+    if (!t || !store.settings.b24Webhook || !t.b24DialogId || !t.b24MessageId) return;
+    const res = await callBridge('B24_CALL', {
+      webhook: store.settings.b24Webhook,
+      method: 'im.dialog.messages.get',
+      params: { DIALOG_ID: t.b24DialogId, FIRST_ID: t.b24MessageId, LIMIT: 30 }
+    });
+    if (!res?.ok || !Array.isArray(res.data?.result?.messages)) return;
+    const usersMap = {};
+    (res.data.result.users || []).forEach((u) => {
+      usersMap[String(u.id)] = [u.first_name, u.last_name].filter(Boolean).join(' ') || u.name || 'Поддержка';
+    });
+    const knownIds = new Set((t.messages || []).map((m) => String(m.b24Id || '')).filter(Boolean));
+    knownIds.add(String(t.b24MessageId));
+    const fresh = res.data.result.messages
+      .filter((m) => Number(m.id) > Number(t.b24MessageId) && !knownIds.has(String(m.id)))
+      .sort((a, b) => Number(a.id) - Number(b.id));
+    if (!fresh.length) return;
+    fresh.forEach((m) => {
+      const dt = m.date ? new Date(m.date) : new Date();
+      const timeStr = dt.toLocaleString('ru-RU', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+      const authorName = usersMap[String(m.author_id)] || 'Поддержка';
+      t.messages.push({ b24Id: String(m.id), self: false, author: authorName, text: String(m.text || ''), time: timeStr });
+    });
+    persistStore();
+    refreshTopModal(`chat-${t.id}`, (p) => { p.innerHTML = buildTicketChatHtml(t); });
+  }
+
   function openTicketChat(ticketId) {
     const t = store.tickets.find((x) => x.id === ticketId);
     if (!t) return;
@@ -2239,6 +2277,7 @@
     persistStore();
     renderHeaderState();
     pushModal(`chat-${t.id}`, '', buildTicketChatHtml(t));
+    syncTicketRepliesFromB24(ticketId);
   }
 
   function buildTicketChatHtml(t) {
@@ -2756,7 +2795,7 @@
       const frozen = crmStudents.filter((st) => st.paused).map((st) => st.name);
       const nobodyCame = activeCrm.length > 0 && absent.length === activeCrm.length;
       const isIndiv = l.type === 'individual' || activeCrm.length === 1;
-      const isZero = isZeroLessonText(l.title) || isZeroLessonText(l.erp?.lessonTitle) || isZeroLessonText(l.entityName);
+      const isZero = isZeroLessonText(l.title) || isZeroLessonText(l.erp?.lessonTitle) || isZeroLessonText(l.entityName) || isZeroLessonText(l.crm?.title) || isZeroLessonText(l.crm?.topic);
       const dialogId = isZero ? B24_CHAT_ZERO : B24_CHAT_SUPPORT;
       const chatName = isZero ? 'Поддержка: новые клиенты + нулевые уроки' : 'Поддержка: педагоги и админы';
       const lines = [`${l.entityName} (${l.startTime})`];
@@ -2790,6 +2829,30 @@
             try { await navigator.clipboard.writeText(msgText); } catch (e) {}
             showToast(`Не удалось отправить в Б24 (${res?.error || 'ошибка'}) — скопировано в буфер`);
             return;
+          }
+          const b24MessageId = res.data?.result || null;
+          const nowStr = new Date().toLocaleString('ru-RU', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+          let existing = store.tickets.find((t) => t.absentForLessonId === l.id);
+          if (existing) {
+            existing.b24DialogId = dialogId;
+            existing.b24MessageId = b24MessageId;
+            existing.messages.push({ b24Id: b24MessageId ? String(b24MessageId) : undefined, self: true, author: 'Вы', text: msgText, time: nowStr });
+          } else {
+            store.tickets.unshift({
+              id: `t-abs-${Date.now()}`,
+              absentForLessonId: l.id,
+              type: 'other',
+              level: 'normal',
+              status: 'open',
+              date: l.date,
+              title: `Отсутствующие — ${l.entityName} (${l.startTime})`,
+              b24DialogId: dialogId,
+              b24MessageId,
+              sentToB24: true,
+              sourceWarningId: null,
+              unread: 0,
+              messages: [{ b24Id: b24MessageId ? String(b24MessageId) : undefined, self: true, author: 'Вы', text: msgText, time: nowStr }]
+            });
           }
           store.absentSent[l.id] = Date.now();
           persistStore();
