@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         ((квантtouch))
 // @namespace    https://moveonwasd.github.io/kvanttouch/
-// @version      2.6.3
+// @version      2.6.8
 // @description  Мост для синхронизации AlfaCRM, ERP Квантастика, Контур.Толк и Битрикс24 в едином интерфейсе ((квантtouch))
 // @author       Kvantastica
 // @updateURL    https://moveonwasd.github.io/kvanttouch/kvanttouch.user.js
@@ -31,7 +31,7 @@
     'use strict';
 
     const host = window.location.hostname;
-    const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info.script) ? GM_info.script.version : '2.6.3';
+    const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info.script) ? GM_info.script.version : '2.6.8';
     const STORE_KEY = 'kvant_touch_store_v2';
 
     const CRM_BASE = 'https://codeclassonline.s20.online';
@@ -1095,8 +1095,8 @@
                         return { ok: false, error: 'В Контур.Толке не найдено записей' };
                     }
                     const recStatus = String(latest.status || '').toLowerCase();
-                    if (recStatus && recStatus !== 'complete') {
-                        return { ok: false, live: true, error: 'Запись ещё идёт или обрабатывается — сначала остановите её в Контур.Толке' };
+                    if (/^(recording|live|active|in_?progress|started)$/i.test(recStatus)) {
+                        return { ok: false, live: true, error: 'Запись ещё идёт — сначала остановите её в Контур.Толке' };
                     }
                     const recId = String(latest.id);
                     const recUrl = `${talkOrigin}/recordings/${encodeURIComponent(recId)}`;
