@@ -1,5 +1,5 @@
 /* ============================================================================
-   ((квантtouch)) v2.6.3 — Core Controller
+   ((квантtouch)) v2.6.4 — Core Controller
    ============================================================================ */
 
 (() => {
@@ -197,16 +197,14 @@
     return d.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
   }
 
-  function renderRecPickerMenuHtml(l, currentUrl) {
+  function buildRecSelectOptionsHtml(l, currentUrl) {
+    const opts = [];
     if (recPickerState.loading && !recPickerState.items.length) {
-      return `<div class="rec-status-row" role="status" aria-live="polite">${icon('spinner').replace('icon-inline', 'icon-inline kv-spin')}<span>Загрузка записей…</span></div>`;
-    }
-    let body = '';
-    if (recPickerState.error && !recPickerState.items.length) {
-      body += `<div class="rec-status-row" role="alert">${icon('tri-alert')}<span>${esc(recPickerState.error)}</span></div>`;
-    } else if (!recPickerState.items.length) {
-      body += `<div class="rec-status-row" role="status" aria-live="polite"><span>За этот день записей в Контур.Толке пока нет</span></div>`;
+      opts.push(`<option value="" selected>Загрузка записей…</option>`);
+    } else if (recPickerState.error && !recPickerState.items.length) {
+      opts.push(`<option value="" selected>${esc(recPickerState.error)}</option>`);
     } else {
+      opts.push(`<option value="" ${!currentUrl ? 'selected' : ''}>Выбрать…</option>`);
       const scored = recPickerState.items
         .map((r) => ({ rec: r, score: scoreTalkRecording(r, l) }))
         .sort((a, b) => {
@@ -214,41 +212,37 @@
           return new Date(b.rec.createdDate || 0).getTime() - new Date(a.rec.createdDate || 0).getTime();
         });
       const bestScore = scored[0]?.score || 0;
-      body += scored.map(({ rec, score }, idx) => {
+      let hasSelected = false;
+      scored.forEach(({ rec, score }, idx) => {
         const isBest = idx === 0 && bestScore >= 10;
         const isLive = rec.status && rec.status !== 'complete';
         const isSel = currentUrl && currentUrl === rec.url;
-        const cls = ['rec-item', isBest ? 'is-best' : '', isSel ? 'is-selected' : '', isLive ? 'is-live' : ''].filter(Boolean).join(' ');
-        const leadIcon = isLive
-          ? `<span class="rec-item-live" title="Запись ещё идёт или обрабатывается">${icon('rec')}</span>`
-          : (isBest ? `<span class="rec-item-star" title="Самая подходящая запись" aria-label="Самая подходящая запись">${icon('star')}</span>` : '');
-        return `
-          <button type="button" class="${cls}" role="option" aria-selected="${isSel ? 'true' : 'false'}" data-rec-select="${esc(l.id)}" data-rec-id="${esc(rec.id)}">
-            <span class="rec-item-main">
-              ${leadIcon}
-              <span class="rec-item-title">${esc(rec.title)}</span>
-            </span>
-            ${isLive ? `<span class="rec-item-meta">не завершена</span>` : ''}
-          </button>
-        `;
-      }).join('');
+        if (isSel) hasSelected = true;
+        const prefix = isLive ? '● ' : (isBest ? '★ ' : '');
+        opts.push(`<option value="rec:${esc(rec.id)}" ${isSel ? 'selected' : ''}>${esc(prefix + rec.title)}</option>`);
+      });
+      if (currentUrl && !hasSelected) {
+        opts.push(`<option value="url:${esc(currentUrl)}" selected>${esc(recPickerState.labels[currentUrl] || currentUrl)}</option>`);
+      }
+      if (!recPickerState.items.length && !currentUrl) {
+        opts.push(`<option value="__empty__" disabled>За этот день записей пока нет</option>`);
+      }
     }
-    body += `<div class="rec-divider"></div>`;
-    body += `<button type="button" class="rec-manual-btn" onclick="switchTalkRecToManual('${esc(l.id)}')">${icon('pencil')}<span>Ввести ссылку вручную</span></button>`;
-    return body;
+    opts.push(`<option value="__manual__">Ввести ссылку вручную…</option>`);
+    return opts.join('');
   }
 
   function updateRecPickerDom(lessonId, force = false) {
     const l = lessons.find((x) => x.id === lessonId);
     if (!l) return;
-    const menu = document.getElementById('rec-picker-menu');
-    if (menu) {
+    const sel = document.getElementById('rec-picker-select');
+    if (sel) {
       const draft = getDraft(lessonId);
       const currentUrl = (draft.videoUrl !== undefined ? draft.videoUrl : (l.crm?.videoUrl || '')).trim();
-      const nextHtml = renderRecPickerMenuHtml(l, currentUrl);
+      const nextHtml = buildRecSelectOptionsHtml(l, currentUrl);
       if (force || nextHtml !== recPickerState.lastHtml) {
         recPickerState.lastHtml = nextHtml;
-        menu.innerHTML = nextHtml;
+        sel.innerHTML = nextHtml;
       }
     }
   }
@@ -317,20 +311,12 @@
         </div>
       `;
     }
-    const isOpen = isThisPicker && recPickerState.open;
-    const labelText = currentUrl ? (recPickerState.labels[currentUrl] || currentUrl) : 'Выбрать…';
-    const menuHtml = isOpen ? renderRecPickerMenuHtml(l, currentUrl) : '';
-    if (isOpen) recPickerState.lastHtml = menuHtml;
+    const optsHtml = buildRecSelectOptionsHtml(l, currentUrl);
+    recPickerState.lastHtml = optsHtml;
     return `
       <div class="expanded-footer-comment">
-        <label class="field-label" for="rec-picker-trigger">Ссылка на запись</label>
-        <div class="rec-picker ${isOpen ? 'open' : ''}">
-          <button id="rec-picker-trigger" type="button" class="rec-trigger ${currentUrl ? 'has-value' : ''}" title="${esc(currentUrl || 'Выбрать запись из Контур.Толка')}" aria-haspopup="listbox" aria-expanded="${isOpen ? 'true' : 'false'}" ${isOpen ? 'aria-controls="rec-picker-menu"' : ''} onclick="toggleTalkRecPicker('${esc(l.id)}')">
-            <span class="rec-trigger-label">${esc(labelText)}</span>
-            <i class="ph-bold ph-caret-down icon icon-inline icon-chevron" aria-hidden="true"></i>
-          </button>
-          ${isOpen ? `<div id="rec-picker-menu" class="rec-menu" role="listbox">${menuHtml}</div>` : ''}
-        </div>
+        <label class="field-label" for="rec-picker-select">Ссылка на запись</label>
+        <select id="rec-picker-select" class="reason-select rec-native-select" onpointerdown="onTalkRecSelectOpen('${esc(l.id)}')" onfocus="onTalkRecSelectOpen('${esc(l.id)}')" onchange="onTalkRecSelectChange('${esc(l.id)}', this.value)">${optsHtml}</select>
       </div>
     `;
   }
@@ -3300,13 +3286,38 @@
       touchDraft(lessonId).videoUrl = val;
       schedulePersistStore(document.getElementById('lesson-save-ind'));
     },
+    onTalkRecSelectOpen: (lessonId) => {
+      if (recPickerState.lessonId === lessonId && recPickerState.open) return;
+      recPickerState.lessonId = lessonId;
+      recPickerState.manual = false;
+      recPickerState.open = true;
+      recPickerState.openedAt = Date.now();
+      loadRecPickerList(lessonId, false);
+    },
+    onTalkRecSelectChange: (lessonId, val) => {
+      if (val === '__manual__') {
+        window.switchTalkRecToManual(lessonId);
+        return;
+      }
+      if (!val || val === '__empty__') {
+        stopRecPickerPoll();
+        recPickerState.open = false;
+        touchDraft(lessonId).videoUrl = '';
+        persistStore(document.getElementById('lesson-save-ind'));
+        updateRecPickerDom(lessonId, true);
+        return;
+      }
+      if (val.startsWith('rec:')) {
+        window.selectTalkRecording(lessonId, val.slice(4));
+      }
+    },
     backToTalkRecPicker: (lessonId) => {
       stopRecPickerPoll();
       recPickerState.lessonId = lessonId;
       recPickerState.manual = false;
       recPickerState.open = false;
       rerenderExpandedLesson(lessonId);
-      setTimeout(() => document.getElementById('rec-picker-trigger')?.focus(), 20);
+      setTimeout(() => document.getElementById('rec-picker-select')?.focus(), 20);
     },
     clearTalkRecording: (lessonId) => {
       stopRecPickerPoll();
