@@ -1472,12 +1472,73 @@
   function popModal() {
     const top = modalStack.pop();
     if (top) {
+      if (top.id.startsWith('kk-') && kkModalState && !kkModalState.loading && !kkModalState.error && hasKkPayloadChanges(kkModalState)) {
+        const snapshot = { ...kkModalState, form: { ...kkModalState.form }, constCoins: { ...kkModalState.constCoins } };
+        kkModalState = null;
+        top.layer.remove();
+        syncModalInert();
+        if (top.prevFocus && typeof top.prevFocus.focus === 'function') {
+          try { top.prevFocus.focus(); } catch (e) {}
+        }
+        saveKkSnapshotToErp(snapshot);
+        return;
+      }
       if (top.id.startsWith('kk-')) kkModalState = null;
       top.layer.remove();
       syncModalInert();
       if (top.prevFocus && typeof top.prevFocus.focus === 'function') {
         try { top.prevFocus.focus(); } catch (e) {}
       }
+    }
+  }
+
+  async function saveKkSnapshotToErp(snapshot) {
+    if (!snapshot) return;
+    const { lessonId, cid } = snapshot;
+    const l = lessons.find((x) => x.id === lessonId);
+    const st = l?.students.find((s) => s.cid === cid);
+    if (!l || !st || pendingActions.has(`kk-${cid}`)) return;
+    if (!hasKkPayloadChanges(snapshot)) return;
+    if (!st.erpUserId || !st.erpJournalId) {
+      showToast('Нет привязки ученика к ERP');
+      return;
+    }
+    const payloadForm = buildErpCoinPayload(snapshot);
+    const delta = calcKkModalDelta(snapshot);
+    const prevLessonCoins = Number(st.coinsLesson) || 0;
+    const prevTotalCoins = Number(st.coinsTotal) || 0;
+
+    // Optimistic instant update so UI never flashes stale 0 КК while ERP responds
+    st.coinsLesson = Math.max(0, prevLessonCoins + delta);
+    st.coinsTotal = Math.max(0, prevTotalCoins + delta);
+    const rawDetail = l.erp?.detail?.students?.find((es) => String(es.userId) === String(st.erpUserId) || es.name === st.name);
+    if (rawDetail) {
+      rawDetail.coinsLesson = st.coinsLesson;
+      rawDetail.coinsTotal = st.coinsTotal;
+    }
+    rerenderExpandedLesson(lessonId);
+
+    pendingActions.add(`kk-${cid}`);
+    try {
+      console.log('[kvanttouch] saveKkToErp before:', snapshot.constCoins, 'sending:', payloadForm);
+      const res = await callBridge('ERP_SAVE_COINS', { userId: st.erpUserId, journalId: st.erpJournalId, form: payloadForm });
+      if (res?.ok) {
+        const verify = await callBridge('ERP_LIST_COINS', { userId: st.erpUserId, journalId: st.erpJournalId });
+        console.log('[kvanttouch] saveKkToErp after:', verify?.data?.result);
+        showToast('Кодкоины сохранены в ERP');
+        return;
+      }
+      // Roll back optimistic update on failure
+      st.coinsLesson = prevLessonCoins;
+      st.coinsTotal = prevTotalCoins;
+      if (rawDetail) {
+        rawDetail.coinsLesson = prevLessonCoins;
+        rawDetail.coinsTotal = prevTotalCoins;
+      }
+      rerenderExpandedLesson(lessonId);
+      showToast(`Не удалось сохранить в ERP: ${res?.error || 'ошибка'}`);
+    } finally {
+      pendingActions.delete(`kk-${cid}`);
     }
   }
 
@@ -2657,34 +2718,12 @@
       refreshTopModal(`kk-${cid}`, (p) => { p.innerHTML = buildKkHtml(l, st); });
     },
     saveKkToErp: async (lessonId, cid) => {
-      const l = lessons.find((x) => x.id === lessonId);
-      const st = l?.students.find((s) => s.cid === cid);
-      if (!l || !st || !kkModalState || kkModalState.lessonId !== lessonId || kkModalState.cid !== cid || pendingActions.has(`kk-${cid}`)) return;
+      if (!kkModalState || kkModalState.lessonId !== lessonId || kkModalState.cid !== cid) return;
       if (!hasKkPayloadChanges(kkModalState)) return;
-      const payloadForm = buildErpCoinPayload(kkModalState);
-      if (!st.erpUserId || !st.erpJournalId) {
-        showToast('Нет привязки ученика к ERP');
-        return;
-      }
-      pendingActions.add(`kk-${cid}`);
-      try {
-        console.log('[kvanttouch] saveKkToErp before:', kkModalState.constCoins, 'sending:', payloadForm);
-        const res = await callBridge('ERP_SAVE_COINS', { userId: st.erpUserId, journalId: st.erpJournalId, form: payloadForm });
-        if (res?.ok) {
-          // Immediately re-read ERP coin/list to verify what ERP actually stored
-          const verify = await callBridge('ERP_LIST_COINS', { userId: st.erpUserId, journalId: st.erpJournalId });
-          console.log('[kvanttouch] saveKkToErp after:', verify?.data?.result);
-          showToast('Кодкоины сохранены в ERP');
-          kkModalState = null;
-          closeModalById(`kk-${cid}`);
-          rerenderExpandedLesson(lessonId);
-          fetchToday();
-          return;
-        }
-        showToast(`Не удалось сохранить в ERP: ${res?.error || 'ошибка'}`);
-      } finally {
-        pendingActions.delete(`kk-${cid}`);
-      }
+      const snapshot = { ...kkModalState, form: { ...kkModalState.form }, constCoins: { ...kkModalState.constCoins } };
+      kkModalState = null;
+      closeModalById(`kk-${cid}`);
+      await saveKkSnapshotToErp(snapshot);
     },
     retryLoadKkHistory: (lessonId, cid) => {
       loadKkModalState(lessonId, cid);
