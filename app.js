@@ -1755,20 +1755,48 @@
       changed = true;
     }
 
-    // For conducted lessons (or when no local edits exist), pull saved CRM attendance/notes/comment
+    // For closed lessons (conducted or canceled), CRM is authoritative for note/topic/attendance
     if (res.crm) {
       const draft = getDraft(l.id);
+      const isClosed = l.status === '3' || l.status === '2';
       const isConducted = l.status === '3';
-      if (isConducted || !draft.note) {
-        if (typeof res.crm.note === 'string') draft.note = res.crm.note;
-      }
-      if (res.crm.topic && l.crm && isCustomCrmTopic(res.crm.topic, l.erp)) l.crm.topic = res.crm.topic;
-      if (res.crm.videoUrl && l.crm) l.crm.videoUrl = res.crm.videoUrl;
+      let draftChanged = false;
       const rawCrm = (lastPayload?.crm?.data?.collection || []).find((c) => String(c.id) === l.crm?.crmId);
-      if (rawCrm) {
-        if (res.crm.topic && isCustomCrmTopic(res.crm.topic, l.erp)) rawCrm.topic = res.crm.topic;
-        if (res.crm.videoUrl) rawCrm.videoUrl = res.crm.videoUrl;
+
+      if (typeof res.crm.note === 'string') {
+        if (isClosed || !draft.note) {
+          if (draft.note !== res.crm.note) {
+            draft.note = res.crm.note;
+            draftChanged = true;
+          }
+        }
+        if (l.crm) l.crm.note = res.crm.note;
+        if (rawCrm) rawCrm.note = res.crm.note;
       }
+
+      if (isClosed) {
+        const liveCustomTopic = res.crm.topic && isCustomCrmTopic(res.crm.topic, l.erp) ? res.crm.topic.trim() : '';
+        if (l.crm) l.crm.topic = liveCustomTopic;
+        if (rawCrm) rawCrm.topic = liveCustomTopic;
+        if (draft.topicOverride) {
+          draft.topicOverride = '';
+          draftChanged = true;
+        }
+      } else if (res.crm.topic && isCustomCrmTopic(res.crm.topic, l.erp)) {
+        if (l.crm) l.crm.topic = res.crm.topic.trim();
+        if (rawCrm) rawCrm.topic = res.crm.topic.trim();
+      }
+
+      if (res.crm.videoUrl) {
+        if (l.crm) l.crm.videoUrl = res.crm.videoUrl;
+        if (rawCrm) rawCrm.videoUrl = res.crm.videoUrl;
+      } else if (isClosed) {
+        if (l.crm) l.crm.videoUrl = '';
+        if (rawCrm) rawCrm.videoUrl = '';
+      }
+
+      if (draftChanged) persistStore();
+
       Object.entries(res.crm.students || {}).forEach(([cid, sInfo]) => {
         const st = l.students.find((x) => x.cid === cid);
         if (!st) return;
@@ -1797,6 +1825,19 @@
   function openLessonModal(lessonId) {
     const l = lessons.find((x) => x.id === lessonId);
     if (!l) return;
+    if (l.crm && (l.status === '2' || l.status === '3')) {
+      const d = getDraft(l.id);
+      let dirty = false;
+      if (typeof l.crm.note === 'string' && d.note !== l.crm.note) {
+        d.note = l.crm.note;
+        dirty = true;
+      }
+      if (d.topicOverride) {
+        d.topicOverride = '';
+        dirty = true;
+      }
+      if (dirty) persistStore();
+    }
     pushModal(`lesson-${l.id}`, 'wide', buildExpandedLessonHtml(l));
     syncLessonLiveOnOpen(l.id);
   }
@@ -1824,7 +1865,7 @@
     }
 
     const erpRosterLoaded = Boolean(l.erp?.detail?.students?.length > 0);
-    const crmCustomTopic = (l.status === '3' || l.status === '2') && isCustomCrmTopic(l.crm?.topic, l.erp) ? l.crm.topic.trim() : '';
+    const crmCustomTopic = (l.status === '2' || l.status === '3') && isCustomCrmTopic(l.crm?.topic, l.erp) ? l.crm.topic.trim() : '';
     const displayTitle = draft.topicOverride || crmCustomTopic || l.title;
     const studentsHtml = (l.students || []).map((st) => {
       const sd = getStudentDraft(l, st);
