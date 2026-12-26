@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         ((квантtouch))
 // @namespace    https://moveonwasd.github.io/kvanttouch/
-// @version      2.4.1
+// @version      2.4.2
 // @description  Мост для синхронизации AlfaCRM, ERP Квантастика, Контур.Толк и Битрикс24 в едином интерфейсе ((квантtouch))
 // @author       Kvantastica
 // @updateURL    https://moveonwasd.github.io/kvanttouch/kvanttouch.user.js
@@ -31,7 +31,7 @@
     'use strict';
 
     const host = window.location.hostname;
-    const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info.script) ? GM_info.script.version : '2.4.1';
+    const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info.script) ? GM_info.script.version : '2.4.2';
     const STORE_KEY = 'kvant_touch_store_v2';
 
     const CRM_BASE = 'https://codeclassonline.s20.online';
@@ -1351,6 +1351,28 @@
                 } else if (step === 2) {
                     const modalOpen = Boolean(findElByText('h1, h2, h3, [role="dialog"]', /access settings|настройки доступа/i));
                     if (!modalOpen) return;
+                    const findShortClickable = (re) => Array.from(document.querySelectorAll('button, [role="button"], [role="combobox"], [role="option"], [role="menuitem"], li, span, div')).find((el) => {
+                        if (el.offsetParent === null) return false;
+                        const txt = (el.textContent || '').trim();
+                        return txt.length > 0 && txt.length < 70 && re.test(txt);
+                    });
+                    const disabledTrigger = findShortClickable(/public access is disabled|публичный доступ отключ[её]н|доступ по ссылке отключ[её]н|доступ ограничен/i);
+                    if (disabledTrigger) {
+                        console.log('[kvanttouch] ktalk step 2 clicking disabled trigger:', (disabledTrigger.textContent || '').trim());
+                        disabledTrigger.click();
+                        step = 2.5;
+                        setTimeout(() => {
+                            const pubOpt = findShortClickable(/everyone on the internet|anyone with the link|share with anyone|available to everyone|всем в интернете|доступ по ссылке|доступен всем|открыть доступ|публичный доступ/i);
+                            if (pubOpt && pubOpt !== disabledTrigger) {
+                                console.log('[kvanttouch] ktalk step 2.5 clicking public option:', (pubOpt.textContent || '').trim());
+                                pubOpt.click();
+                            } else {
+                                console.log('[kvanttouch] ktalk step 2.5 public option NOT found');
+                            }
+                            setTimeout(() => { console.log('[kvanttouch] ktalk step 2.5 -> 3'); step = 3; }, 450);
+                        }, 380);
+                        return;
+                    }
                     const anyoneOpt = findElByText('[role="option"], [role="menuitem"], li, button', /everyone on the internet|share with anyone who has the link|anyone with the link|всем в интернете|по ссылке/i);
                     if (anyoneOpt) {
                         const txt = (anyoneOpt.textContent || '').trim();
