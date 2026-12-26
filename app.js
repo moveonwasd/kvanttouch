@@ -930,7 +930,7 @@
         entityName: crm.title,
         course: badge.course,
         num: badge.num,
-        title: matchedErp ? cleanErpTitle(matchedErp) : (isCanceled ? (crm.note || 'Отменён') : 'Неизвестно'),
+        title: (isConducted || isCanceled) && crm.topic ? crm.topic : (matchedErp ? cleanErpTitle(matchedErp) : (isCanceled ? (crm.note || 'Отменён') : 'Неизвестно')),
         startTime: crm.startTime,
         endTime: crm.endTime,
         startMin: crm.startMin,
@@ -1729,7 +1729,8 @@
     }
 
     const erpRosterLoaded = Boolean(l.erp?.detail?.students?.length > 0);
-    const displayTitle = draft.topicOverride || l.title;
+    const crmCustomTopic = (l.status === '3' || l.status === '2') && l.crm?.topic && l.crm.topic.trim() !== l.title ? l.crm.topic.trim() : '';
+    const displayTitle = draft.topicOverride || crmCustomTopic || l.title;
     const studentsHtml = (l.students || []).map((st) => {
       const sd = getStudentDraft(l, st);
       const baseLessonCoins = Number(st.coinsLesson) || 0;
