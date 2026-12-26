@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         ((квантtouch))
 // @namespace    https://moveonwasd.github.io/kvanttouch/
-// @version      2.3.3
+// @version      2.4.0
 // @description  Мост для синхронизации AlfaCRM, ERP Квантастика, Контур.Толк и Битрикс24 в едином интерфейсе ((квантtouch))
 // @author       Kvantastica
 // @updateURL    https://moveonwasd.github.io/kvanttouch/kvanttouch.user.js
@@ -31,7 +31,7 @@
     'use strict';
 
     const host = window.location.hostname;
-    const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info.script) ? GM_info.script.version : '2.3.3';
+    const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info.script) ? GM_info.script.version : '2.4.0';
     const STORE_KEY = 'kvant_touch_store_v2';
 
     const CRM_BASE = 'https://codeclassonline.s20.online';
@@ -471,7 +471,7 @@
                 settled = true;
                 cleanup();
                 resolve(null);
-            }, 20000);
+            }, 18000);
         });
     }
 
@@ -479,9 +479,10 @@
         let res = await gmRequest({ url: `${baseUrl}?page=1`, expectJson: true, validate: isErpValid, headers: erpHeaders });
         if (!res.ok) return res;
         let page = 1;
+        let stoppedEarly = false;
         while (res.data?.links?.next && page < 8) {
             const list = res.data.data || [];
-            if (stopFn && list.length > 0 && stopFn(list[list.length - 1])) break;
+            if (stopFn && list.length > 0 && stopFn(list[list.length - 1])) { stoppedEarly = true; break; }
             let nextUrl = '';
             try {
                 const u = new URL(res.data.links.next, ERP_BASE);
@@ -496,7 +497,7 @@
             res.data.data = list.concat(nextRes.data.data || []);
             res.data.links = nextRes.data.links;
         }
-        if (res.data?.links?.next) {
+        if (!stoppedEarly && res.data?.links?.next) {
             return { ok: true, partial: true, error: 'Загружены не все страницы ERP', data: res.data };
         }
         return res;
@@ -1045,9 +1046,10 @@
             const first = await sameOriginFetch(`${basePath}?page=1`);
             if (!first.ok) return first;
             let page = 1;
+            let stoppedEarly = false;
             while (first.data?.links?.next && page < 8) {
                 const list = first.data.data || [];
-                if (stopFn && list.length > 0 && stopFn(list[list.length - 1])) break;
+                if (stopFn && list.length > 0 && stopFn(list[list.length - 1])) { stoppedEarly = true; break; }
                 let nextPath = '';
                 try {
                     const u = new URL(first.data.links.next, ERP_BASE);
@@ -1057,10 +1059,13 @@
                 page++;
                 const nextRes = await sameOriginFetch(nextPath);
                 if (!nextRes.ok) {
-                    return { ok: false, partial: true, error: `Ошибка стр. ${page} ERP`, data: first.data };
+                    return { ok: true, partial: true, error: `Ошибка стр. ${page} ERP`, data: first.data };
                 }
                 first.data.data = list.concat(nextRes.data.data || []);
                 first.data.links = nextRes.data.links;
+            }
+            if (!stoppedEarly && first.data?.links?.next) {
+                return { ok: true, partial: true, error: 'Загружены не все страницы ERP', data: first.data };
             }
             return first;
         }
@@ -1234,7 +1239,7 @@
                 const s = String(txt || '').trim();
                 try {
                     const u = new URL(s);
-                    if (u.protocol === 'https:' && (u.hostname === 'ktalk.ru' || u.hostname.endsWith('.ktalk.ru') || u.pathname.includes('/recordings'))) {
+                    if (u.protocol === 'https:' && (u.hostname === 'ktalk.ru' || u.hostname.endsWith('.ktalk.ru'))) {
                         capturedUrl = u.href;
                     }
                 } catch (e) {}
@@ -1247,7 +1252,7 @@
                     uw.navigator.clipboard.writeText = (t) => {
                         console.log('[kvanttouch] clipboard.writeText intercepted (isUrl=' + /^https?:\/\//i.test(String(t || '').trim()) + ')');
                         saveIfUrl(t);
-                        return orig(t).catch((err) => { console.warn('[kvanttouch] native clipboard rejected:', err); });
+                        return orig(t);
                     };
                 }
                 if (typeof uw.Clipboard?.prototype?.writeText === 'function' && !uw.Clipboard.prototype.__kvPatched) {
@@ -1256,7 +1261,7 @@
                     uw.Clipboard.prototype.writeText = function (t) {
                         console.log('[kvanttouch] Clipboard.proto.writeText intercepted (isUrl=' + /^https?:\/\//i.test(String(t || '').trim()) + ')');
                         saveIfUrl(t);
-                        return origProto.call(this, t).catch((err) => { console.warn('[kvanttouch] native proto clipboard rejected:', err); });
+                        return origProto.call(this, t);
                     };
                 }
             } catch (e) {}
@@ -1294,7 +1299,8 @@
 
             const findElByText = (sel, re) => Array.from(document.querySelectorAll(sel)).find((el) => {
                 if (el.offsetParent === null) return false;
-                return re.test((el.textContent || el.getAttribute('aria-label') || el.getAttribute('title') || '').trim());
+                const label = (el.textContent || '').trim() || (el.getAttribute('aria-label') || '').trim() || (el.getAttribute('title') || '').trim();
+                return re.test(label);
             });
 
             let step = 0; // 0=open latest recording, 1=open access settings, 2=set share anyone, 3=copy link
@@ -1349,7 +1355,7 @@
                     if (anyoneOpt) {
                         const txt = (anyoneOpt.textContent || '').trim();
                         console.log('[kvanttouch] ktalk step 2 option found:', txt);
-                        if (/share with anyone|anyone with the link|всем в интернете|по ссылке/i.test(txt)) {
+                        if (/everyone on the internet|share with anyone|anyone with the link|всем в интернете|по ссылке/i.test(txt)) {
                             anyoneOpt.click();
                             step = 2.5;
                             setTimeout(() => {
@@ -1371,6 +1377,7 @@
                         if (copyBtn.tagName === 'A' && copyBtn.href) saveIfUrl(copyBtn.href);
                         copyBtn.click();
                         step = 4;
+                        clearInterval(iv);
                         setTimeout(async () => {
                             let url = capturedUrl;
                             if (!url) {
