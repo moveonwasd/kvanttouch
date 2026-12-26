@@ -1024,7 +1024,8 @@ textarea:focus-visible {
   align-items: center;
   gap: 8px;
   font-size: 14.5px;
-  margin-bottom: 8px;
+  margin-bottom: 12px;
+  line-height: 1.4;
   color: var(--ink-white);
 }
 
