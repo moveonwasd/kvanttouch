@@ -1234,14 +1234,25 @@
     `).join('');
   }
 
+  function getBlockingNoticeType() {
+    if (bridgeChecked && !bridgeConnected) return 'script';
+    if (bridgeConnected && compareSemver(installedVersion || '0.0.0', REQUIRED_SCRIPT_VERSION) < 0) return 'script';
+    if (lastPayload?.crm?.authRequired || lastPayload?.erpStudy?.authRequired || lastPayload?.erpArchive?.authRequired || lastPayload?.talkAuthOk === false) {
+      return 'auth';
+    }
+    return null;
+  }
+
   function renderLessons() {
     const container = document.getElementById('lessons-container');
-    if (isLoading || (!bridgeChecked && !bridgeConnected)) {
-      container.innerHTML = renderSkeletons(3);
+    const blocking = getBlockingNoticeType();
+    if (blocking) {
+      const retryAction = blocking === 'script' ? 'location.reload()' : 'fetchToday()';
+      container.innerHTML = `<div class="empty-state" style="padding:36px 20px;"><button class="pill-btn ghost" type="button" onclick="${retryAction}">Попробовать ещё раз</button></div>`;
       return;
     }
-    if (!bridgeConnected || compareSemver(installedVersion || '0.0.0', REQUIRED_SCRIPT_VERSION) < 0) {
-      container.innerHTML = `<div class="empty-state" style="padding:36px 20px;"><button class="pill-btn ghost" type="button" onclick="location.reload()">Попробовать ещё раз</button></div>`;
+    if (isLoading || (!bridgeChecked && !bridgeConnected)) {
+      container.innerHTML = renderSkeletons(3);
       return;
     }
     if (!lessons.length) {
@@ -2370,7 +2381,11 @@
   }
 
   function fetchToday() {
-    if (!bridgeConnected) { renderAll(); return; }
+    if (!bridgeConnected || compareSemver(installedVersion || '0.0.0', REQUIRED_SCRIPT_VERSION) < 0) {
+      isLoading = false;
+      renderAll();
+      return;
+    }
     const mySeq = ++fetchSeq;
     const reqDate = selectedDate;
     isLoading = true;
