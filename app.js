@@ -563,8 +563,8 @@
     if (!t) return false;
     if (!erp) return true;
     const stripWrapper = (s) => String(s || '')
-      .replace(/^Урок\s*\(\s*\d+\s+из\s+\d+\s*\)\s*:?\s*/i, '')
-      .replace(/^\(\s*\d+\s+из\s+\d+\s*\)\s*:?\s*/i, '')
+      .replace(/\u00A0/g, ' ')
+      .replace(/^.*?\(\s*\d+\s+из\s+\d+\s*\)\s*:?\s*/i, '')
       .replace(/^Отработка\s+/i, '')
       .trim()
       .toLowerCase()
@@ -1692,11 +1692,11 @@
       if (isConducted || !draft.note) {
         if (typeof res.crm.note === 'string') draft.note = res.crm.note;
       }
-      if (res.crm.topic && l.crm) l.crm.topic = res.crm.topic;
+      if (res.crm.topic && l.crm && isCustomCrmTopic(res.crm.topic, l.erp)) l.crm.topic = res.crm.topic;
       if (res.crm.videoUrl && l.crm) l.crm.videoUrl = res.crm.videoUrl;
       const rawCrm = (lastPayload?.crm?.data?.collection || []).find((c) => String(c.id) === l.crm?.crmId);
       if (rawCrm) {
-        if (res.crm.topic) rawCrm.topic = res.crm.topic;
+        if (res.crm.topic && isCustomCrmTopic(res.crm.topic, l.erp)) rawCrm.topic = res.crm.topic;
         if (res.crm.videoUrl) rawCrm.videoUrl = res.crm.videoUrl;
       }
       Object.entries(res.crm.students || {}).forEach(([cid, sInfo]) => {
