@@ -2170,9 +2170,9 @@
       student,
       date,
       extra,
-      textManual: false,
+      textManual: Boolean(prefill.text),
       sourceWarningId: prefill.sourceWarningId || null,
-      text: generateTicketText(type, group, student, extra),
+      text: prefill.text || generateTicketText(type, group, student, extra),
       editing: false
     };
     pushModal('new-ticket', '', buildNewTicketHtml());
@@ -2636,11 +2636,32 @@
             defaultValue: draft.topicOverride || l.title,
             confirmLabel: 'Сохранить тему',
             onConfirm: (val) => {
-              draft.topicOverride = val.trim() && val.trim() !== l.title ? val.trim() : '';
+              const newTopic = val.trim();
+              draft.topicOverride = newTopic && newTopic !== l.title ? newTopic : '';
               draft.updatedAt = Date.now();
               persistStore();
               rerenderExpandedLesson(lessonId);
-              showToast(draft.topicOverride ? 'Тема урока переопределена для CRM' : 'Возвращена тема из ERP');
+              if (draft.topicOverride) {
+                showToast('Тема урока переопределена для CRM');
+                const dayPrefix = l.date && l.date !== getTodayISO() ? `Урок на ${formatTicketDayLabel(l.date)}\n` : '';
+                const dayWord = l.date && l.date !== getTodayISO() ? 'урок' : 'сегодняшний урок';
+                const reqText = `${dayPrefix}${l.entityName}\nпоправьте в ERP, чтобы ${dayWord} был «${draft.topicOverride}», пожалуйста`;
+                openConfirmModal({
+                  title: 'Создать обращение в ERP?',
+                  text: `Предложить админам/методистам исправить тему урока в ERP на «${draft.topicOverride}»?`,
+                  confirmLabel: 'Создать обращение',
+                  cancelLabel: 'Не нужно',
+                  onConfirm: () => openNewTicketModal({
+                    type: 'wrong_lesson',
+                    group: l.entityName,
+                    lesson: l,
+                    date: l.date,
+                    text: reqText
+                  })
+                });
+              } else {
+                showToast('Возвращена тема из ERP');
+              }
             }
           });
         }
