@@ -5,7 +5,7 @@
 (() => {
   'use strict';
 
-  const REQUIRED_SCRIPT_VERSION = '2.2.4';
+  const REQUIRED_SCRIPT_VERSION = '2.2.5';
   const B24_CHAT_SUPPORT = 'chat2915753'; // Поддержка: педагоги и админы
   const B24_CHAT_ZERO = 'chat2916055';    // Поддержка: новые клиенты + нулевые уроки
   const isZeroLessonText = (s) => /нулев/i.test(String(s || ''));
@@ -782,6 +782,7 @@
       }
     };
 
+    const erpLoaded = Boolean(payload.erpStudy?.ok && !payload.erpStudy?.partial);
     if (payload.erpStudy?.ok) (payload.erpStudy.data.data || []).forEach((e) => addErp(e, false));
     if (payload.erpArchive?.ok) (payload.erpArchive.data.data || []).forEach((e) => addErp(e, true));
 
@@ -885,7 +886,7 @@
       if (!isCanceled) {
         const isConducted = crm.status === '3';
         if (!matchedErp) {
-          if (!isConducted) addWarn('no_erp', 'Нет в ERP');
+          if (!isConducted && erpLoaded) addWarn('no_erp', 'Нет в ERP');
         } else {
           if (!isConducted && Math.abs(crm.startMin - matchedErp.startMin) > 5) {
             addWarn('time_mismatch', `Время ERP: ${matchedErp.startTime}`);
@@ -1159,35 +1160,41 @@
     const box = document.getElementById('system-notices');
     const items = [];
 
+    const noticeBtn = (label, hrefOrAction, isLink = false) => isLink
+      ? `<a href="${esc(hrefOrAction)}" target="_blank" rel="noopener noreferrer" class="pill-btn" style="background:var(--ink-dark);color:var(--accent-yellow);padding:7px 16px;font-size:13.5px;text-decoration:none;">${esc(label)}</a>`
+      : `<button type="button" class="pill-btn" style="background:var(--ink-dark);color:var(--accent-yellow);padding:7px 16px;font-size:13.5px;" onclick="${hrefOrAction}">${esc(label)}</button>`;
+    const noticeRow = (html, actions) =>
+      `<div class="system-notice" style="justify-content:space-between;flex-wrap:wrap;gap:12px;"><span style="display:inline-flex;align-items:center;gap:10px;">${icon('hex-alert')}<span>${html}</span></span><span style="display:inline-flex;align-items:center;gap:8px;flex-wrap:wrap;">${actions}</span></div>`;
+
     if (bridgeChecked && !bridgeConnected) {
-      items.push(`<div class="system-notice" style="justify-content:space-between;flex-wrap:wrap;"><span style="display:inline-flex;align-items:center;gap:10px;">${icon('hex-alert')}<span>У вас <strong>не установлен скрипт</strong>.</span></span><a href="kvanttouch.user.js" class="pill-btn" style="background:var(--ink-dark);color:var(--accent-yellow);padding:7px 16px;font-size:13.5px;text-decoration:none;">Установить скрипт</a></div>`);
+      items.push(noticeRow('У вас <strong>не установлен скрипт</strong>.', noticeBtn('Установить скрипт', 'kvanttouch.user.js', true) + noticeBtn('Обновить', 'location.reload()')));
     } else if (bridgeConnected && compareSemver(installedVersion || '0.0.0', REQUIRED_SCRIPT_VERSION) < 0) {
-      items.push(`<div class="system-notice" style="justify-content:space-between;flex-wrap:wrap;"><span style="display:inline-flex;align-items:center;gap:10px;">${icon('hex-alert')}<span>У вас <strong>устарел скрипт</strong> (${esc(installedVersion)} → ${REQUIRED_SCRIPT_VERSION}).</span></span><a href="kvanttouch.user.js" class="pill-btn" style="background:var(--ink-dark);color:var(--accent-yellow);padding:7px 16px;font-size:13.5px;text-decoration:none;">Обновить скрипт</a></div>`);
+      items.push(noticeRow(`У вас <strong>устарел скрипт</strong> (${esc(installedVersion)} → ${REQUIRED_SCRIPT_VERSION}).`, noticeBtn('Обновить скрипт', 'kvanttouch.user.js', true) + noticeBtn('Перезагрузить', 'location.reload()')));
     }
 
     if (lastPayload) {
       if (lastPayload.crm?.authRequired) {
-        items.push(`<a class="system-notice" href="https://codeclassonline.s20.online/teacher/1/calendar/index" target="_blank" rel="noopener">${icon('hex-alert')}<span>Не выполнен вход в <strong>AlfaCRM</strong>. <strong>Нажмите здесь</strong>, чтобы войти.</span></a>`);
+        items.push(noticeRow('Не выполнен вход в <strong>AlfaCRM</strong>.', noticeBtn('Войти в AlfaCRM', 'https://codeclassonline.s20.online/teacher/1/calendar/index', true) + noticeBtn('Обновить', 'fetchToday()')));
       } else if (lastPayload.crm && !lastPayload.crm.ok) {
-        items.push(`<button class="system-notice" onclick="fetchToday()">${icon('hex-alert')}<span><strong>AlfaCRM</strong> недоступна (${esc(lastPayload.crm.error || 'ошибка сети')}). Расхождения скрыты. <strong>Нажмите, чтобы повторить.</strong></span></button>`);
+        items.push(noticeRow(`<strong>AlfaCRM</strong> недоступна (${esc(lastPayload.crm.error || 'ошибка сети')}). Расхождения скрыты.`, noticeBtn('Повторить', 'fetchToday()')));
       }
       if (lastPayload.erpStudy?.authRequired || lastPayload.erpArchive?.authRequired) {
-        items.push(`<a class="system-notice" href="https://erp.kvantastica.ru/admin/teacher-study" target="_blank" rel="noopener">${icon('hex-alert')}<span>Не выполнен вход в <strong>ERP</strong>. <strong>Нажмите здесь</strong>, чтобы войти.</span></a>`);
+        items.push(noticeRow('Не выполнен вход в <strong>ERP</strong>. Расхождения скрыты.', noticeBtn('Войти в ERP', 'https://erp.kvantastica.ru/admin/teacher-study', true) + noticeBtn('Обновить', 'fetchToday()')));
       } else if (lastPayload.erpStudy && !lastPayload.erpStudy.ok && lastPayload.erpArchive && !lastPayload.erpArchive.ok) {
-        items.push(`<button class="system-notice" onclick="fetchToday()">${icon('hex-alert')}<span><strong>ERP</strong> недоступна (${esc(lastPayload.erpStudy.error || 'ошибка сети')}). Расхождения скрыты. <strong>Нажмите, чтобы повторить.</strong></span></button>`);
+        items.push(noticeRow(`<strong>ERP</strong> недоступна (${esc(lastPayload.erpStudy.error || 'ошибка сети')}). Расхождения скрыты.`, noticeBtn('Повторить', 'fetchToday()')));
       } else if ((lastPayload.erpStudy && !lastPayload.erpStudy.ok) || (lastPayload.erpArchive && !lastPayload.erpArchive.ok)) {
         const err = (!lastPayload.erpStudy?.ok ? lastPayload.erpStudy?.error : lastPayload.erpArchive?.error) || 'ошибка сети';
         const part = !lastPayload.erpStudy?.ok ? 'расписание ERP' : 'архив ERP';
-        items.push(`<button class="system-notice" onclick="fetchToday()">${icon('hex-alert')}<span>Частично недоступна <strong>ERP</strong> (${part}: ${esc(err)}). <strong>Нажмите, чтобы повторить.</strong></span></button>`);
+        items.push(noticeRow(`Частично недоступна <strong>ERP</strong> (${part}: ${esc(err)}).`, noticeBtn('Повторить', 'fetchToday()')));
       }
       if (!store.settings.talkUrl) {
-        items.push(`<button class="system-notice" onclick="openSettingsModal()">${icon('hex-alert')}<span>Не указана ссылка на <strong>Контур.Толк</strong>. <strong>Нажмите здесь</strong>, чтобы добавить в настройках.</span></button>`);
+        items.push(noticeRow('Не указана ссылка на <strong>Контур.Толк</strong>.', noticeBtn('Открыть настройки', 'openSettingsModal()')));
       } else if (lastPayload.talkAuthOk === false) {
         const cleanTalk = safeUrl(store.settings.talkUrl);
         if (cleanTalk) {
-          items.push(`<a class="system-notice" href="${esc(cleanTalk)}" target="_blank" rel="noopener noreferrer">${icon('hex-alert')}<span>Не выполнен вход в <strong>Контур.Толк</strong>. <strong>Нажмите здесь</strong>, чтобы войти.</span></a>`);
+          items.push(noticeRow('Не выполнен вход в <strong>Контур.Толк</strong>.', noticeBtn('Войти в Толк', cleanTalk, true) + noticeBtn('Обновить', 'fetchToday()')));
         } else {
-          items.push(`<button class="system-notice" onclick="openSettingsModal()">${icon('hex-alert')}<span>Некорректная ссылка на <strong>Контур.Толк</strong>. <strong>Нажмите здесь</strong>, чтобы исправить.</span></button>`);
+          items.push(noticeRow('Некорректная ссылка на <strong>Контур.Толк</strong>.', noticeBtn('Исправить', 'openSettingsModal()')));
         }
       }
     }
