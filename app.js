@@ -2213,7 +2213,7 @@
         </select>
         ${meta.needsGroup ? `<input class="kv-input pill" aria-label="Группа" value="${esc(d.group)}" placeholder="Группа" oninput="updateTicketDraftField('group', this.value)">` : ''}
         ${meta.needsStudent ? `<input class="kv-input pill" aria-label="Ученик" value="${esc(d.student)}" placeholder="Ученик" oninput="updateTicketDraftField('student', this.value)">` : ''}
-        ${meta.fixedChat ? `<div class="meta-chip" style="align-self:flex-start;padding:7px 14px;">Чат: ${esc(meta.fixedChat)}</div>` : ''}
+        ${meta.fixedChat ? `<div class="new-ticket-chat-pill">Чат: ${esc(meta.fixedChat)}</div>` : ''}
       </div>
       <div style="position:relative;margin-bottom:20px;">
         <textarea id="ticket-draft-text" class="kv-textarea" aria-label="Текст обращения" style="min-height:110px;padding-right:48px;" ${d.editing ? '' : 'readonly'} oninput="onTicketTextInput(this.value)">${esc(d.text)}</textarea>
