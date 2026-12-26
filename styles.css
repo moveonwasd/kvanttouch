@@ -1495,10 +1495,14 @@ textarea:focus-visible {
   background: rgba(246, 233, 255, 0.16);
   border-color: rgba(246, 233, 255, 0.6);
 }
-.rec-trigger.has-value {
-  background: var(--surface-row);
+.rec-native-select {
+  width: 100%;
+  min-height: 44px;
+  padding: 10px 40px 10px 18px;
+  font-size: 15px;
+  background-color: var(--surface-row);
   color: var(--ink-white);
-  border-color: rgba(233, 214, 255, 0.62);
+  border: 1.5px solid rgba(233, 214, 255, 0.62);
 }
 .rec-trigger-label {
   flex: 1;
