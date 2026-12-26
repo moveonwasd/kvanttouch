@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         ((квантtouch))
 // @namespace    https://moveonwasd.github.io/kvanttouch/
-// @version      2.5.0
+// @version      2.6.0
 // @description  Мост для синхронизации AlfaCRM, ERP Квантастика, Контур.Толк и Битрикс24 в едином интерфейсе ((квантtouch))
 // @author       Kvantastica
 // @updateURL    https://moveonwasd.github.io/kvanttouch/kvanttouch.user.js
@@ -31,7 +31,7 @@
     'use strict';
 
     const host = window.location.hostname;
-    const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info.script) ? GM_info.script.version : '2.5.0';
+    const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info.script) ? GM_info.script.version : '2.6.0';
     const STORE_KEY = 'kvant_touch_store_v2';
 
     const CRM_BASE = 'https://codeclassonline.s20.online';
@@ -955,6 +955,89 @@
                 send('ACTION_RESULT', await erpListCoins(payload.userId, payload.journalId), requestId);
             } else if (type === 'ERP_DELETE_COIN') {
                 send('ACTION_RESULT', await erpDeleteCoin(payload.coinId, payload.userId), requestId);
+            } else if (type === 'LIST_TALK_RECS') {
+                let talkOrigin = 'https://kvantastica.ktalk.ru';
+                try {
+                    const u = new URL(payload?.talkUrl || talkOrigin);
+                    if (u.protocol === 'https:' && u.hostname.endsWith('.ktalk.ru')) talkOrigin = u.origin;
+                } catch (e) {}
+                const targetDate = /^\d{4}-\d{2}-\d{2}$/.test(String(payload?.date || '')) ? String(payload.date) : '';
+                const toLocalISO = (iso) => {
+                    const d = new Date(iso);
+                    if (Number.isNaN(d.getTime())) return '';
+                    const p = (n) => String(n).padStart(2, '0');
+                    return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+                };
+                const jsonHdr = { 'Accept': 'application/json' };
+                const listRes = await gmRequest({ url: `${talkOrigin}/api/recordings?skip=0&top=50&initiator=true`, expectJson: true, headers: jsonHdr });
+                if (listRes.status === 401 || listRes.status === 403) {
+                    send('ACTION_RESULT', { ok: false, authRequired: true, error: 'Не выполнен вход в Контур.Толк' }, requestId);
+                    return;
+                }
+                if (!listRes.ok || !Array.isArray(listRes.data?.recordings)) {
+                    send('ACTION_RESULT', { ok: false, error: listRes.error || 'Не удалось загрузить список записей из Контур.Толка' }, requestId);
+                    return;
+                }
+                const mapped = listRes.data.recordings
+                    .filter((r) => r && r.id)
+                    .filter((r) => !targetDate || toLocalISO(r.createdDate) === targetDate)
+                    .map((r) => ({
+                        id: String(r.id),
+                        title: String(r.title || 'Без названия').trim(),
+                        createdDate: String(r.createdDate || ''),
+                        duration: Number(r.duration) || 0,
+                        status: String(r.status || '').toLowerCase(),
+                        url: `${talkOrigin}/recordings/${encodeURIComponent(String(r.id))}`
+                    }));
+                send('ACTION_RESULT', { ok: true, recordings: mapped }, requestId);
+            } else if (type === 'ENABLE_TALK_REC_ACCESS') {
+                let talkOrigin = 'https://kvantastica.ktalk.ru';
+                try {
+                    const u = new URL(payload?.talkUrl || talkOrigin);
+                    if (u.protocol === 'https:' && u.hostname.endsWith('.ktalk.ru')) talkOrigin = u.origin;
+                } catch (e) {}
+                const recId = String(payload?.recId || '').trim();
+                if (!/^[A-Za-z0-9_-]+$/.test(recId)) {
+                    send('ACTION_RESULT', { ok: false, error: 'Некорректный ID записи' }, requestId);
+                    return;
+                }
+                const recUrl = `${talkOrigin}/recordings/${encodeURIComponent(recId)}`;
+                const accessUrl = `${talkOrigin}/api/recordings/${encodeURIComponent(recId)}/access`;
+                const jsonHdr = { 'Accept': 'application/json' };
+                const getAccess = async () => gmRequest({ url: accessUrl, expectJson: true, headers: jsonHdr });
+                const cur = await getAccess();
+                if (cur.status === 401 || cur.status === 403) {
+                    send('ACTION_RESULT', { ok: false, authRequired: true, error: 'Не выполнен вход в Контур.Толк' }, requestId);
+                    return;
+                }
+                if (!cur.ok) {
+                    send('ACTION_RESULT', { ok: false, url: recUrl, error: cur.error || 'Не удалось проверить доступ к записи' }, requestId);
+                    return;
+                }
+                if (cur.data?.linkAccess?.scope === 'global') {
+                    send('ACTION_RESULT', { ok: true, url: recUrl, accessUpdated: false }, requestId);
+                    return;
+                }
+                const tryBodies = [
+                    { linkAccess: { scope: 'global' } },
+                    { userAccesses: cur.data?.userAccesses || [], linkAccess: { scope: 'global' } }
+                ];
+                for (const bodyObj of tryBodies) {
+                    const patchRes = await gmRequest({
+                        method: 'PATCH',
+                        url: accessUrl,
+                        headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
+                        data: JSON.stringify(bodyObj)
+                    });
+                    if (patchRes.ok || patchRes.status === 200 || patchRes.status === 204) {
+                        const verify = await getAccess();
+                        if (verify.ok && verify.data?.linkAccess?.scope === 'global') {
+                            send('ACTION_RESULT', { ok: true, url: recUrl, accessUpdated: true }, requestId);
+                            return;
+                        }
+                    }
+                }
+                send('ACTION_RESULT', { ok: false, url: recUrl, error: 'Не удалось автоматически открыть доступ к записи — откройте его вручную в Толке' }, requestId);
             } else if (type === 'GRAB_TALK_REC') {
                 let talkOrigin = 'https://kvantastica.ktalk.ru';
                 try {
