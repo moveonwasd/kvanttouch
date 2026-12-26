@@ -66,8 +66,8 @@
     no_lessons: { label: 'Закончились занятия', level: 'normal', needsGroup: true, needsStudent: true, fixedChat: 'Поддержка: педагоги и админы' },
     frozen_came: { label: 'Пришёл замороженный ученик', level: 'normal', needsGroup: true, needsStudent: true, fixedChat: 'Поддержка: педагоги и админы' },
     no_erp: { label: 'Нет урока в ERP', level: 'urgent', needsGroup: true, needsStudent: false, fixedChat: 'Поддержка: педагоги и админы' },
-    no_materials: { label: 'Нет материалов', level: 'urgent', needsGroup: true, needsStudent: false, fixedChat: 'Методисты / админы' },
-    wrong_lesson: { label: 'Не тот урок в ERP', level: 'urgent', needsGroup: true, needsStudent: false, fixedChat: 'Методисты / админы' },
+    no_materials: { label: 'Нет материалов', level: 'urgent', needsGroup: true, needsStudent: false, fixedChat: 'Поддержка: педагоги и админы' },
+    wrong_lesson: { label: 'Не тот урок в ERP', level: 'urgent', needsGroup: true, needsStudent: false, fixedChat: 'Поддержка: педагоги и админы' },
     roster_mismatch: { label: 'Списки учеников расходятся', level: 'normal', needsGroup: true, needsStudent: false, fixedChat: 'Поддержка: педагоги и админы' },
     time_mismatch: { label: 'Не совпадает время CRM / ERP', level: 'normal', needsGroup: true, needsStudent: false, fixedChat: 'Поддержка: педагоги и админы' },
     crm_overlap: { label: 'Пересечение уроков в CRM', level: 'urgent', needsGroup: true, needsStudent: false, fixedChat: 'Поддержка: педагоги и админы' },
@@ -2366,7 +2366,11 @@
           <option value="" ${!d.student ? 'selected' : ''}>Выберите ученика</option>
           ${studentNames.map((s) => `<option value="${esc(s)}" ${d.student === s ? 'selected' : ''}>${esc(s)}</option>`).join('')}
         </select>` : ''}
-        ${meta.fixedChat ? `<div class="new-ticket-chat-pill">Чат: ${esc(meta.fixedChat)}</div>` : ''}
+        ${meta.fixedChat ? `<div class="new-ticket-chat-pill">Чат: ${esc(
+          (isZeroLessonText(d.group) || isZeroLessonText(d.text) || isZeroLessonText(matchedLesson?.title) || isZeroLessonText(matchedLesson?.erp?.lessonTitle))
+            ? 'Поддержка: новые клиенты + нулевые уроки'
+            : 'Поддержка: педагоги и админы'
+        )}</div>` : ''}
       </div>
       <div style="position:relative;margin-bottom:20px;">
         <textarea id="ticket-draft-text" class="kv-textarea" aria-label="Текст обращения" style="min-height:110px;padding-right:48px;" ${d.editing ? '' : 'readonly'} oninput="onTicketTextInput(this.value)">${esc(d.text)}</textarea>
