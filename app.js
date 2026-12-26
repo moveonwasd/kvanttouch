@@ -5,7 +5,7 @@
 (() => {
   'use strict';
 
-  const REQUIRED_SCRIPT_VERSION = '2.2.6';
+  const REQUIRED_SCRIPT_VERSION = '2.2.8';
   const B24_CHAT_SUPPORT = 'chat2915753'; // Поддержка: педагоги и админы
   const B24_CHAT_ZERO = 'chat2916055';    // Поддержка: новые клиенты + нулевые уроки
   const isZeroLessonText = (s) => /нулев|(?:\b0\s*(?:-?[йы]|урок)|урок\s*0\b)/i.test(String(s || ''));
@@ -2924,12 +2924,15 @@
       openPromptModal({
         title: 'Отмена урока',
         label: (willCloseErp
-          ? 'Причина отмены (запишется в CRM). В ERP урок закроется автоматически.'
-          : 'Причина отмены (запишется в комментарий CRM).') + extraWarn,
+          ? 'Причина отмены (сохранится локально, список учеников в CRM не затрагивается). В ERP урок закроется автоматически.'
+          : 'Причина отмены (сохранится локально, список учеников в CRM не затрагивается).') + extraWarn,
         placeholder: 'Например: ученик заболел / перенос по просьбе родителя',
         defaultValue: existingNote,
         confirmLabel: willCloseErp ? 'Отменить и закрыть в ERP' : 'Отменить урок',
         onConfirm: async (note) => {
+          draft.note = note;
+          draft.updatedAt = Date.now();
+          persistStore();
           pendingActions.add(`cancel-${lessonId}`);
           try {
             const res = await callBridge('CRM_CANCEL', { lessonId: l.crm.crmId, note });
