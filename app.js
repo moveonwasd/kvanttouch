@@ -1,11 +1,11 @@
 /* ============================================================================
-   ((квантtouch)) v2.6.7 — Core Controller
+   ((квантtouch)) v2.6.8 — Core Controller
    ============================================================================ */
 
 (() => {
   'use strict';
 
-  const REQUIRED_SCRIPT_VERSION = '2.6.3';
+  const REQUIRED_SCRIPT_VERSION = '2.6.8';
   const B24_CHAT_SUPPORT = 'chat2915753'; // Поддержка: педагоги и админы
   const B24_CHAT_ZERO = 'chat2916055';    // Поддержка: новые клиенты + нулевые уроки
   const isZeroLessonText = (s) => /нулев|(?<![\p{L}\p{N}])0\s*(?:-?[йы]|урок)|урок\s*0(?![\p{L}\p{N}])/iu.test(String(s || ''));
@@ -143,6 +143,7 @@
   };
 
   const REC_STOP_WORDS = new Set(['урок', 'группа', 'курс', 'модуль', 'онлайн', 'занятие', 'индив', 'индивы', 'online', 'lesson']);
+  const isTalkRecStillRecording = (status) => /^(recording|live|active|in_?progress|started)$/i.test(String(status || '').trim());
 
   function stopRecPickerPoll() {
     if (recPickerState.timer) {
@@ -215,7 +216,7 @@
       let hasSelected = false;
       scored.forEach(({ rec, score }, idx) => {
         const isBest = idx === 0 && bestScore >= 10;
-        const isLive = rec.status && rec.status !== 'complete';
+        const isLive = isTalkRecStillRecording(rec.status);
         const isSel = currentUrl && currentUrl === rec.url;
         if (isSel) hasSelected = true;
         const prefix = isLive ? '● ' : (isBest ? '★ ' : '');
@@ -3362,10 +3363,10 @@
     selectTalkRecording: async (lessonId, recId) => {
       const rec = recPickerState.items.find((r) => r.id === recId);
       if (!rec) { showToast('Список записей обновился — выберите запись ещё раз'); return; }
-      if (rec.status && rec.status !== 'complete') {
+      if (isTalkRecStillRecording(rec.status)) {
         openInfoModal(
-          'Запись ещё не завершена',
-          'Эта запись сейчас идёт или ещё обрабатывается в Контур.Толке — сначала остановите её там.\n\nЕсли вы уже остановили запись, подождите несколько секунд и попробуйте выбрать её ещё раз.'
+          'Запись ещё идёт',
+          'Эта запись сейчас идёт в Контур.Толке — сначала остановите её там.\n\nЕсли вы уже остановили запись, подождите несколько секунд и попробуйте выбрать её ещё раз.'
         );
         return;
       }
