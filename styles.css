@@ -1104,12 +1104,21 @@ textarea:focus-visible {
   margin-bottom: 18px;
 }
 .new-ticket-fields .reason-select,
-.new-ticket-fields .kv-input.pill {
+.new-ticket-fields .kv-input.pill,
+.new-ticket-fields .new-ticket-chat-pill {
   width: 100%;
   max-width: 100%;
   height: 44px;
   font-size: 14.5px;
   padding: 0 16px;
+  border-radius: var(--radius-pill);
+}
+.new-ticket-fields .new-ticket-chat-pill {
+  display: flex;
+  align-items: center;
+  background: rgba(31, 0, 58, 0.36);
+  color: var(--ink-soft);
+  border: 1.5px solid rgba(233, 214, 255, 0.32);
 }
 .new-ticket-fields .reason-select {
   padding-right: 36px;
