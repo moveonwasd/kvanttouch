@@ -946,13 +946,15 @@
     }
 
     // Pass 2: Pair remaining unmatched CRM lessons with unmatched ERP lessons
-    // that have empty groupTitle and the exact same start time (±5 min)
+    // (a) empty groupTitle at same start time (±5 min), OR
+    // (b) canceled CRM lesson whose title/customers were wiped by AlfaCRM at exact same time (±5 min)
     for (const r of result) {
       if (!r.crm || r.erp) continue;
+      const crmLooksWiped = r.status === '2' && (!r.crm.title || r.crm.title === '(пусто)' || (r.crm.customers || []).length === 0);
       const timeOnlyCandidates = erpItems.filter((e) =>
         !usedErp.has(e.scheduleId) &&
         e.date === dateStr &&
-        !e.groupTitle &&
+        (!e.groupTitle || crmLooksWiped) &&
         Math.abs(r.crm.startMin - e.startMin) <= 5
       );
       if (timeOnlyCandidates.length === 1) {
@@ -963,11 +965,13 @@
         r.course = badge.course;
         r.num = badge.num;
         r.title = cleanErpTitle(erp);
-        if (r.status !== '2') {
-          r.warnings = r.warnings.filter((w) => w.type !== 'no_erp');
-          const wi = warningsList.findIndex((w) => w.lessonId === r.id && w.type === 'no_erp');
-          if (wi >= 0) warningsList.splice(wi, 1);
+        if (crmLooksWiped) {
+          const fallbackStudent = !erp.groupTitle && erp.detail?.students?.[0]?.name;
+          r.entityName = erp.groupTitle || fallbackStudent || r.entityName;
         }
+        r.warnings = r.warnings.filter((w) => w.type !== 'no_erp');
+        const wi = warningsList.findIndex((w) => w.lessonId === r.id && w.type === 'no_erp');
+        if (wi >= 0) warningsList.splice(wi, 1);
       }
     }
 
@@ -1332,7 +1336,8 @@
       // Bottom-right status label
       let statusHtml = '';
       if (l.status === '3') {
-        statusHtml = `<div class="card-status-text">${icon('check')}<span>Проведён</span></div>`;
+        const label = l.crm ? 'Проведён' : 'Закрыт в ERP';
+        statusHtml = `<div class="card-status-text">${icon('check')}<span>${label}</span></div>`;
       } else if (l.status === '2') {
         statusHtml = `<div class="card-status-text">${icon('ban')}<span>Отменён</span></div>`;
       } else if (l.unclosed || l.escalated) {
