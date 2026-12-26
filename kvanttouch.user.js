@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         ((квантtouch))
 // @namespace    https://moveonwasd.github.io/kvanttouch/
-// @version      2.2.5
+// @version      2.2.6
 // @description  Мост для синхронизации AlfaCRM, ERP Квантастика, Контур.Толк и Битрикс24 в едином интерфейсе ((квантtouch))
 // @author       Kvantastica
 // @updateURL    https://moveonwasd.github.io/kvanttouch/kvanttouch.user.js
@@ -31,7 +31,7 @@
     'use strict';
 
     const host = window.location.hostname;
-    const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info.script) ? GM_info.script.version : '2.2.5';
+    const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info.script) ? GM_info.script.version : '2.2.6';
     const STORE_KEY = 'kvant_touch_store_v2';
 
     const CRM_BASE = 'https://codeclassonline.s20.online';
@@ -924,7 +924,9 @@
         };
 
         window.addEventListener('message', async (event) => {
-            if (event.source !== window || event.origin !== window.location.origin) return;
+            if (event.origin !== window.location.origin) return;
+            const pageWin = typeof unsafeWindow !== 'undefined' ? unsafeWindow : window;
+            if (event.source && event.source !== window && event.source !== pageWin) return;
             if (!event.data || event.data.source !== 'KVANT_UI') return;
             const { type, requestId, payload } = event.data;
 
