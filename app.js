@@ -1996,9 +1996,9 @@
     };
 
     return `
-      <div class="modal-header" style="margin-bottom:6px;">
+      <div class="modal-header" style="flex-direction:column;align-items:flex-start;gap:4px;margin-bottom:8px;">
         <h2 class="modal-title">${esc(st.name)}</h2>
-        <span class="kk-total-pill">${totalLine}</span>
+        <span class="kk-total-pill" style="margin-left:0;">${totalLine}</span>
       </div>
       <div class="kk-list">
         <div class="kk-item">
