@@ -2745,22 +2745,24 @@
       }
       const text = lines.join('\n');
 
-      const doSend = async () => {
+      const doSend = async (finalText) => {
+        const msgText = (finalText || '').trim();
+        if (!msgText) { showToast('Текст сообщения пуст'); return; }
         if (pendingActions.has(`absent-${lessonId}`)) return;
         pendingActions.add(`absent-${lessonId}`);
         try {
           if (!store.settings.b24Webhook) {
-            try { await navigator.clipboard.writeText(text); } catch (e) {}
+            try { await navigator.clipboard.writeText(msgText); } catch (e) {}
             showToast('Список скопирован в буфер (вебхук Б24 не указан)');
             return;
           }
           const res = await callBridge('B24_CALL', {
             webhook: store.settings.b24Webhook,
             method: 'im.message.add',
-            params: { DIALOG_ID: dialogId, MESSAGE: text }
+            params: { DIALOG_ID: dialogId, MESSAGE: msgText }
           });
           if (!res?.ok) {
-            try { await navigator.clipboard.writeText(text); } catch (e) {}
+            try { await navigator.clipboard.writeText(msgText); } catch (e) {}
             showToast(`Не удалось отправить в Б24 (${res?.error || 'ошибка'}) — скопировано в буфер`);
             return;
           }
@@ -2773,12 +2775,46 @@
         }
       };
 
-      openConfirmModal({
-        title: absent.length === 0 ? 'Нет отсутствующих — отправить?' : 'Отправить список отсутствующих?',
-        text: `Чат: «${chatName}»\n\n${text}`,
-        confirmLabel: store.settings.b24Webhook ? 'Отправить в Б24' : 'Скопировать',
-        cancelLabel: 'Отмена',
-        onConfirm: doSend
+      const modalId = `absent-${lessonId}`;
+      pushModal(modalId, '', `
+        <div class="modal-header">
+          ${icon('tri-alert', 'action')}
+          <h2 class="modal-title">${absent.length === 0 ? 'Нет отсутствующих — отправить?' : 'Отправить список отсутствующих?'}</h2>
+        </div>
+        <div class="new-ticket-fields" style="margin-bottom:12px;">
+          <div class="new-ticket-chat-pill">Чат: «${esc(chatName)}»</div>
+        </div>
+        <div style="position:relative;margin-bottom:20px;">
+          <textarea id="absent-msg-text" class="kv-textarea" aria-label="Текст сообщения" style="min-height:115px;padding-right:48px;" readonly>${esc(text)}</textarea>
+          <button id="absent-edit-btn" class="icon-btn" type="button" style="position:absolute;top:10px;right:10px;color:var(--ink-soft);" title="Редактировать текст" aria-label="Редактировать текст">${icon('pencil', 'action')}</button>
+        </div>
+        <div style="display:flex;justify-content:flex-end;gap:10px;flex-wrap:wrap;">
+          <button class="pill-btn ghost" type="button" data-absent-cancel>Отмена</button>
+          <button class="pill-btn white" type="button" data-absent-send>${icon('send')}<span>${store.settings.b24Webhook ? 'Отправить в Б24' : 'Скопировать'}</span></button>
+        </div>
+      `, (layer) => {
+        let editing = false;
+        const ta = layer.querySelector('#absent-msg-text');
+        const editBtn = layer.querySelector('#absent-edit-btn');
+        editBtn?.addEventListener('click', () => {
+          editing = !editing;
+          if (ta) {
+            ta.readOnly = !editing;
+            if (editing) ta.focus();
+          }
+          if (editBtn) {
+            editBtn.innerHTML = icon(editing ? 'check' : 'pencil', 'action');
+            editBtn.title = editing ? 'Завершить правку' : 'Редактировать текст';
+            editBtn.setAttribute('aria-label', editBtn.title);
+            editBtn.style.color = editing ? 'var(--ink-dark)' : 'var(--ink-soft)';
+          }
+        });
+        layer.querySelector('[data-absent-cancel]')?.addEventListener('click', () => closeModalById(modalId));
+        layer.querySelector('[data-absent-send]')?.addEventListener('click', async () => {
+          const finalText = ta ? ta.value : text;
+          closeModalById(modalId);
+          await doSend(finalText);
+        });
       });
     },
     cancelLessonAction: (lessonId) => {
