@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         ((квантtouch))
 // @namespace    https://moveonwasd.github.io/kvanttouch/
-// @version      2.2.8
+// @version      2.3.1
 // @description  Мост для синхронизации AlfaCRM, ERP Квантастика, Контур.Толк и Битрикс24 в едином интерфейсе ((квантtouch))
 // @author       Kvantastica
 // @updateURL    https://moveonwasd.github.io/kvanttouch/kvanttouch.user.js
@@ -31,7 +31,7 @@
     'use strict';
 
     const host = window.location.hostname;
-    const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info.script) ? GM_info.script.version : '2.2.8';
+    const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info.script) ? GM_info.script.version : '2.3.1';
     const STORE_KEY = 'kvant_touch_store_v2';
 
     const CRM_BASE = 'https://codeclassonline.s20.online';
@@ -607,6 +607,14 @@
             if (!el.name || el.disabled) return;
             if (el.type === 'submit' || el.type === 'button' || el.type === 'reset') return;
             if (overridesFn && overridesFn(el, fd) === true) return;
+            // SAFETY: Never send empty customer_ids/client_ids from Select2/AJAX fields (wipes students in AlfaCRM!)
+            if (/\[?(customer_ids|client_ids)\]?(\[\])?$/i.test(el.name)) {
+                if (el.tagName === 'SELECT' && el.multiple) {
+                    if (!el.selectedOptions || el.selectedOptions.length === 0) return;
+                } else if (!String(el.value || '').trim()) {
+                    return;
+                }
+            }
             if (el.type === 'checkbox' || el.type === 'radio') {
                 if (el.checked) fd.append(el.name, el.value || '1');
             } else if (el.tagName === 'SELECT' && el.multiple) {
@@ -719,6 +727,13 @@
                 }
             }
             return false;
+        });
+
+        console.log('[kvanttouch] crmConductLesson POST fields:', {
+            lessonId,
+            keys: Array.from(new Set(Array.from(fd.keys()))),
+            customerIds: fd.getAll('Lesson[customer_ids][]').concat(fd.getAll('Lesson[customer_ids]')),
+            hasAttends: Array.from(fd.keys()).some((k) => k.includes('details_attends'))
         });
 
         const postRes = await gmRequest({
@@ -1291,6 +1306,12 @@
                     if (accessBtn) { console.log('[kvanttouch] ktalk step 0 -> 2 (accessBtn found)'); accessBtn.click(); step = 2; return; }
                     const recLink = document.querySelector('a[href*="/content/artifacts/recordings/"], a[href*="/recordings/"]');
                     if (recLink && recLink.offsetParent !== null) {
+                        const recText = (recLink.closest('article, [role="button"], li, div')?.textContent || recLink.textContent || '');
+                        if (/\b(recording|идёт запись|записывается|live|обрабатывается|processing)\b/i.test(recText) && !/\b\d{1,2}:\d{2}\b/.test(recText)) {
+                            clearInterval(iv);
+                            finishGrab({ ok: false, error: 'Запись ещё идёт — сначала остановите её в Контур.Толке' });
+                            return;
+                        }
                         console.log('[kvanttouch] ktalk step 0 -> 1 (recLink clicked):', recLink.getAttribute('href'));
                         recLink.click();
                         step = 1;
