@@ -5,7 +5,7 @@
 (() => {
   'use strict';
 
-  const REQUIRED_SCRIPT_VERSION = '2.3.1';
+  const REQUIRED_SCRIPT_VERSION = '2.3.2';
   const B24_CHAT_SUPPORT = 'chat2915753'; // Поддержка: педагоги и админы
   const B24_CHAT_ZERO = 'chat2916055';    // Поддержка: новые клиенты + нулевые уроки
   const isZeroLessonText = (s) => /нулев|(?:\b0\s*(?:-?[йы]|урок)|урок\s*0\b)/i.test(String(s || ''));
@@ -440,7 +440,7 @@
       try { localStorage.setItem(LS_BACKUP_KEY, JSON.stringify(store)); } catch (e2) {}
     }
     if (bridgeConnected) {
-      window.postMessage({ source: 'KVANT_UI', type: 'STORE_SAVE', payload: store }, '*');
+      window.postMessage({ source: 'KVANT_UI', type: 'STORE_SAVE', payload: store }, window.location.origin);
     }
     if (saveBadgeEl) {
       saveBadgeEl.classList.add('visible');
@@ -1274,7 +1274,7 @@
   function getBlockingNoticeType() {
     if (bridgeChecked && !bridgeConnected) return 'script';
     if (bridgeConnected && compareSemver(installedVersion || '0.0.0', REQUIRED_SCRIPT_VERSION) < 0) return 'script';
-    if (lastPayload?.crm?.authRequired || lastPayload?.erpStudy?.authRequired || lastPayload?.erpArchive?.authRequired || lastPayload?.talkAuthOk === false) {
+    if (lastPayload?.crm?.authRequired || lastPayload?.erpStudy?.authRequired || lastPayload?.erpArchive?.authRequired) {
       return 'auth';
     }
     return null;
@@ -1531,8 +1531,6 @@
       console.log('[kvanttouch] saveKkToErp before:', snapshot.constCoins, 'sending:', payloadForm);
       const res = await callBridge('ERP_SAVE_COINS', { userId: st.erpUserId, journalId: st.erpJournalId, form: payloadForm });
       if (res?.ok) {
-        const verify = await callBridge('ERP_LIST_COINS', { userId: st.erpUserId, journalId: st.erpJournalId });
-        console.log('[kvanttouch] saveKkToErp after:', verify?.data?.result);
         showToast('Кодкоины сохранены в ERP');
         return;
       }
@@ -1949,7 +1947,7 @@
             const absentPost = store.absentPosts?.[l.id] || null;
             if (absentPost || sentAt) {
               const unread = Number(absentPost?.unread || 0);
-              const badge = unread > 0 ? `<span class="ticket-unread" style="position:static;margin-left:6px;">+${unread}</span>` : '';
+              const badge = unread > 0 ? `<span class="pill-badge">+${unread}</span>` : '';
               return `<button class="pill-btn ${unread > 0 ? 'white' : 'ghost'}" type="button" onclick="openAbsentPostModal('${esc(l.id)}')">${icon('chat')}<span>${absentBtnText}</span>${badge}</button>`;
             }
             return `<button class="pill-btn white" type="button" onclick="sendAbsentList('${esc(l.id)}')">${icon('chat')}<span>${absentBtnText}</span></button>`;
@@ -2377,7 +2375,7 @@
     if (String(params.REPLY_ID || params.reply_id || '') === tid) return true;
     if (Array.isArray(params.CONNECTOR_MID) && params.CONNECTOR_MID.map(String).includes(tid)) return true;
     const txt = String(m.text || '');
-    if (txt.includes(`#${tid}`) || txt.includes(`MESSAGE_ID=${tid}`)) return true;
+    if (new RegExp(`#${tid}(?!\\d)`).test(txt) || new RegExp(`MESSAGE_ID=${tid}(?!\\d)`).test(txt)) return true;
     // Match Bitrix24 [QUOTE] block containing the first line of our post
     if (/\[QUOTE\]|\[quote\]/.test(txt) && origText) {
       const firstLine = String(origText).split('\n')[0].trim().slice(0, 32);
@@ -3484,9 +3482,10 @@
             return;
           }
         }
+        const b24Id = res?.data?.result ? String(res.data.result) : undefined;
         const nowStr = new Date().toLocaleString('ru-RU', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
         post.messages = post.messages || [];
-        post.messages.push({ self: true, author: 'Вы', text, time: nowStr });
+        post.messages.push({ b24Id, self: true, author: 'Вы', text, time: nowStr });
         persistStore();
         refreshTopModal(`absent-post-${lessonId}`, (p) => { p.innerHTML = buildAbsentPostHtml(lessonId); });
       } finally {
@@ -3628,7 +3627,7 @@
         // Refresh live ERP state once inside the window so auto-start works without manual F5
         if (!l.erp.flag || !l.erp.detail?.hasMaterials) {
           const live = await callBridge('FETCH_LESSON_LIVE', { crmId: l.crm.crmId, scheduleId: sid }, 12000);
-          const freshDetail = live?.detail || null;
+          const freshDetail = live?.erpDetail || null;
           if (freshDetail) {
             l.erp.detail = { ...(l.erp.detail || {}), ...freshDetail };
             if (freshDetail.flag !== undefined) l.erp.flag = Boolean(freshDetail.flag);
@@ -3646,8 +3645,7 @@
           const rawErp = (lastPayload?.erpStudy?.data?.data || []).find((e) => String(e.scheduleId || e.id) === sid);
           if (rawErp) rawErp.start_at = l.erp.startAt;
           showToast(`Урок ${l.entityName} начат в ERP`);
-        } else if (res?.status === 400 || res?.status === 422) {
-          // Only mark permanent if message doesn't mean "too early"
+        } else if ((res?.status === 400 || res?.status === 422) && !/ран|early|before|позж/i.test(res?.error || '')) {
           autoStartAttempted.add(sid);
           console.warn('[kvanttouch] Auto-start ERP rejected permanently for', sid, res);
         } else {
@@ -3659,12 +3657,13 @@
     }
   }
 
-  // Boot
-  (async function boot() {
-    try { await document.fonts.load('100px Blocky'); } catch (e) {}
-    await document.fonts.ready;
-    blockyReady = true;
+  // Boot — render immediately without blocking on Blocky TTF download
+  (function boot() {
     renderAll();
+    document.fonts.load('100px Blocky').then(() => {
+      blockyReady = true;
+      document.querySelectorAll('.lesson-logo-svg').forEach(renderBlockySvg);
+    }).catch(() => {});
 
     let lastRenderedMinute = new Date().getMinutes();
     setInterval(() => {
@@ -3705,8 +3704,9 @@
       });
     }, 15000);
 
-    // Silent live poll (~20s) for ERP student connections while a planned/active lesson card is open
-    setInterval(() => {
+    // Silent ERP-only live poll (60s) for student connections while a planned/active lesson card is open
+    // (Slashes network budget from ~360-540 req/h down to ~60 req/h!)
+    setInterval(async () => {
       if (!bridgeConnected || document.visibilityState !== 'visible') return;
       const openLesson = modalStack.find((m) => m.id.startsWith('lesson-'));
       if (!openLesson) return;
@@ -3715,9 +3715,27 @@
       if (!l || l.status !== '1' || !l.erp?.scheduleId) return;
       const activeTag = document.activeElement?.tagName;
       if (activeTag === 'INPUT' || activeTag === 'TEXTAREA' || activeTag === 'SELECT') return;
-      syncLessonLiveOnOpen(lid);
+      const prevSig = JSON.stringify((l.erp.detail?.students || []).map((s) => `${s.userId}:${s.connected ? 1 : 0}:${s.coinsLesson}`));
+      const live = await callBridge('FETCH_LESSON_LIVE', { crmId: null, scheduleId: l.erp.scheduleId }, 12000);
+      if (!live?.erpDetail) return;
+      const nextSig = JSON.stringify((live.erpDetail.students || []).map((s) => `${s.userId}:${s.connected ? 1 : 0}:${s.coinsLesson}`));
+      l.erp.detail = live.erpDetail;
+      if (prevSig !== nextSig) {
+        if (lastPayload?.details) lastPayload.details[l.erp.scheduleId] = live.erpDetail;
+        if (lastPayload) buildLessonsAndWarnings(lastPayload);
+        const curTag = document.activeElement?.tagName;
+        if (curTag !== 'INPUT' && curTag !== 'TEXTAREA' && curTag !== 'SELECT') rerenderExpandedLesson(lid);
+      }
+    }, 60000);
+
+    // Separate B24 replies poll (90s) only when an absent post exists for the open lesson
+    setInterval(() => {
+      if (!bridgeConnected || document.visibilityState !== 'visible' || !store.settings.b24Webhook) return;
+      const openLesson = modalStack.find((m) => m.id.startsWith('lesson-'));
+      if (!openLesson) return;
+      const lid = openLesson.id.slice('lesson-'.length);
       if (store.absentPosts?.[lid]) syncAbsentPostReplies(lid, true);
-    }, 20000);
+    }, 90000);
 
     let tries = 0;
     const t = setInterval(() => {
