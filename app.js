@@ -2519,6 +2519,39 @@
         if (m.id.startsWith('lesson-')) rerenderExpandedLesson(m.id.slice('lesson-'.length));
       });
       checkAutoStartErp();
+      prefetchClosedCrmTopics(reqDate, mySeq);
+    });
+  }
+
+  function prefetchClosedCrmTopics(reqDate, mySeq) {
+    const targets = lessons.filter((l) => l.crm && (l.status === '2' || l.status === '3') && !l.crm.topic);
+    if (!targets.length) return;
+    Promise.all(targets.map(async (l) => {
+      const live = await callBridge('FETCH_LESSON_LIVE', {
+        crmId: l.crm.crmId,
+        status: l.status,
+        scheduleId: null
+      }, 12000);
+      if (mySeq !== fetchSeq || reqDate !== selectedDate || !live?.ok || !live.crm) return false;
+      let changed = false;
+      const rawCrm = (lastPayload?.crm?.data?.collection || []).find((c) => String(c.id) === l.crm.crmId);
+      if (live.crm.topic && isCustomCrmTopic(live.crm.topic, l.erp)) {
+        l.crm.topic = live.crm.topic.trim();
+        l.title = l.crm.topic;
+        if (rawCrm) rawCrm.topic = l.crm.topic;
+        changed = true;
+      }
+      if (live.crm.videoUrl && !l.crm.videoUrl) {
+        l.crm.videoUrl = live.crm.videoUrl;
+        if (rawCrm) rawCrm.videoUrl = live.crm.videoUrl;
+        changed = true;
+      }
+      return changed;
+    })).then((results) => {
+      if (mySeq !== fetchSeq || reqDate !== selectedDate) return;
+      if (results.some(Boolean)) {
+        renderLessons();
+      }
     });
   }
 
