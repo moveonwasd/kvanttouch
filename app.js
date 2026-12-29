@@ -1,5 +1,5 @@
 /* ============================================================================
-   ((квантtouch)) v2.7.2 — Core Controller
+   ((квантtouch)) v2.9.0 — Core Controller
    ============================================================================ */
 
 (() => {
@@ -99,6 +99,7 @@
       streakMeta: {},   // studentName/id -> lastSeen timestamp
       absentSent: {},   // lessonId -> timestamp
       absentPosts: {},  // lessonId -> { dialogId, messageId, sentAt, text, messages, unread }
+      kkOtherMeta: {},  // `${userId}:${journalId}` -> { count, updatedAt }
       cacheMeta: { lastPrunedAt: 0 }
     };
   }
@@ -576,6 +577,17 @@
     for (const [lid, post] of Object.entries(store.absentPosts)) {
       if (!post || !post.sentAt || (now - post.sentAt) > CACHE_RETENTION_MS) {
         delete store.absentPosts[lid];
+        changed = true;
+      }
+    }
+
+    // 3b. KK "Прочее" (otherTask) split cache: purge after ~2+ months unused
+    store.kkOtherMeta = store.kkOtherMeta || {};
+    for (const [key, entry] of Object.entries(store.kkOtherMeta)) {
+      const count = Number(entry?.count || 0);
+      const ts = Number(entry?.updatedAt || 0);
+      if (count <= 0 || !ts || (now - ts) > CACHE_RETENTION_MS) {
+        delete store.kkOtherMeta[key];
         changed = true;
       }
     }
@@ -1730,7 +1742,7 @@
     const top = modalStack.pop();
     if (top) {
       if (top.id.startsWith('kk-') && kkModalState && !kkModalState.loading && !kkModalState.error && hasKkPayloadChanges(kkModalState)) {
-        const snapshot = { ...kkModalState, form: { ...kkModalState.form }, constCoins: { ...kkModalState.constCoins } };
+        const snapshot = { ...kkModalState, form: { ...kkModalState.form }, constCoins: { ...kkModalState.constCoins }, constOther: Number(kkModalState.constOther || 0) };
         kkModalState = null;
         top.layer.remove();
         syncModalInert();
@@ -1788,6 +1800,17 @@
         console.log('[kvanttouch] saveKkToErp before:', snapshot.constCoins, 'sending:', payloadForm);
         const res = await callBridge('ERP_SAVE_COINS', { userId: st.erpUserId, journalId: st.erpJournalId, form: payloadForm });
         if (res?.ok) {
+          if (Number(snapshot.form?.otherTask || 0) !== 0) {
+            const key = `${st.erpUserId}:${st.erpJournalId}`;
+            const nextOther = Math.max(0, Number(snapshot.constOther || 0) + Number(snapshot.form.otherTask || 0));
+            store.kkOtherMeta = store.kkOtherMeta || {};
+            if (nextOther > 0) {
+              store.kkOtherMeta[key] = { count: nextOther, updatedAt: Date.now() };
+            } else {
+              delete store.kkOtherMeta[key];
+            }
+            persistStore();
+          }
           showToast('Кодкоины сохранены в ERP');
           return;
         }
@@ -2361,9 +2384,19 @@
       const form = { selfTask: 0, additionalTask: 0, spokeTask: 0, otherTask: 0 };
       KK_ALL_KEYS.forEach((k) => { constCoins[k] = Number(raw[k] || 0); });
       Object.keys(KK_TOGGLE_VALUES).forEach((k) => { form[k] = constCoins[k] !== 0; });
-      kkModalState = { lessonId, cid, loading: false, error: null, constCoins, form };
+      const otherKey = `${st.erpUserId}:${st.erpJournalId}`;
+      const rawSpoke = Math.max(0, Number(raw.spokeTask || 0));
+      const cachedOther = Math.max(0, Number(store.kkOtherMeta?.[otherKey]?.count || 0));
+      const constOther = Math.min(rawSpoke, cachedOther);
+      constCoins.spokeTask = Math.max(0, rawSpoke - constOther);
+      if (cachedOther > constOther && store.kkOtherMeta?.[otherKey]) {
+        if (constOther > 0) store.kkOtherMeta[otherKey] = { count: constOther, updatedAt: Date.now() };
+        else delete store.kkOtherMeta[otherKey];
+        schedulePersistStore();
+      }
+      kkModalState = { lessonId, cid, loading: false, error: null, constCoins, constOther, form };
     } else {
-      kkModalState = { lessonId, cid, loading: false, error: res?.error || 'Не удалось загрузить КК из ERP', constCoins: {}, form: {} };
+      kkModalState = { lessonId, cid, loading: false, error: res?.error || 'Не удалось загрузить КК из ERP', constCoins: {}, constOther: 0, form: {} };
     }
     refreshTopModal(`kk-${cid}`, (p) => { p.innerHTML = buildKkHtml(l, st); });
   }
@@ -2423,7 +2456,7 @@
         return `<div class="kk-item"><span>${esc(it.label)}</span><button class="kk-toggle ${active ? 'active' : ''}" type="button" aria-pressed="${active}" aria-label="${esc(it.label)}: ${it.value} КК${dupTag}" title="${dupTag ? `В ERP сейчас начислено ${rawVal} КК — снятие обнулит полностью` : ''}" onclick="toggleKkField('${esc(l.id)}','${esc(st.cid)}','${it.key}')">${it.value} КК${dupTag}</button></div>`;
       }
       const deltaVal = Number(f[it.key] || 0);
-      const existing = it.mapsTo ? 0 : Number(s.constCoins[it.key] || 0);
+      const existing = it.mapsTo ? Number(s.constOther || 0) : Number(s.constCoins[it.key] || 0);
       const displayed = existing + deltaVal;
       const pillStyle = displayed > 0 ? 'background:var(--surface-active);color:var(--ink-dark);font-weight:700;' : '';
       return `<div class="kk-item"><span>${esc(it.label)}</span><div class="kk-control"><button class="kk-round" type="button" ${displayed <= 0 ? 'disabled' : ''} onclick="stepKkCounter('${esc(l.id)}','${esc(st.cid)}','${it.key}',-1)" aria-label="Уменьшить: ${esc(it.label)}">${icon('minus')}</button><span class="kk-value kk-num" style="${pillStyle}">${displayed}</span><button class="kk-round" type="button" onclick="stepKkCounter('${esc(l.id)}','${esc(st.cid)}','${it.key}',1)" aria-label="Увеличить: ${esc(it.label)}">${icon('plus')}</button></div></div>`;
@@ -2592,10 +2625,48 @@
     `;
   }
 
+  function findExistingOpenTicket({ sourceWarningId, type, group, student, date } = {}) {
+    const openTickets = (store.tickets || []).filter((t) => t && t.status === 'open');
+    if (sourceWarningId) {
+      const byWarn = openTickets.find((t) => t.sourceWarningId && t.sourceWarningId === sourceWarningId);
+      if (byWarn) return byWarn;
+    }
+    if (type && group && date) {
+      const gLow = String(group).trim().toLowerCase();
+      const sLow = String(student || '').trim().toLowerCase();
+      const needsStudent = Boolean(ISSUE_TYPES[type]?.needsStudent);
+      const byKey = openTickets.find((t) => {
+        if (t.type !== type || (t.date || '') !== date) return false;
+        const tg = String(t.group || '').trim().toLowerCase();
+        const titleLow = String(t.title || '').toLowerCase();
+        const groupMatch = tg ? tg === gLow : Boolean(gLow && titleLow.includes(gLow));
+        if (!groupMatch) return false;
+        if (needsStudent && sLow) {
+          const ts = String(t.student || '').trim().toLowerCase();
+          return ts ? ts === sLow : titleLow.includes(sLow);
+        }
+        return true;
+      });
+      if (byKey) return byKey;
+    }
+    return null;
+  }
+
   function openNewTicketFromWarning(warningId) {
     const w = pendingWarnings.find((x) => x.id === warningId);
     if (!w) { openNewTicketModal(); return; }
     const l = lessons.find((x) => x.id === w.lessonId) || null;
+    const existing = findExistingOpenTicket({
+      sourceWarningId: w.id,
+      type: w.type,
+      group: w.groupName,
+      student: w.studentName || '',
+      date: l?.date || selectedDate
+    });
+    if (existing) {
+      openTicketChat(existing.id);
+      return;
+    }
     openNewTicketModal({
       type: w.type,
       group: w.groupName,
@@ -2629,6 +2700,19 @@
     const student = prefill.student || '';
     const targetLesson = prefill.lesson || (group ? lessons.find((x) => x.entityName === group) : null) || null;
     const date = prefill.date || targetLesson?.date || selectedDate;
+    if (!prefill.forceNew && (prefill.sourceWarningId || (prefill.type && prefill.group))) {
+      const existing = findExistingOpenTicket({
+        sourceWarningId: prefill.sourceWarningId || null,
+        type,
+        group,
+        student,
+        date
+      });
+      if (existing) {
+        openTicketChat(existing.id);
+        return;
+      }
+    }
     const extra = { onlyInErp: prefill.onlyInErp || null, onlyInCrm: prefill.onlyInCrm || null, lesson: prefill.lesson || null, date };
     if (type === 'roster_mismatch' && !extra.onlyInErp && !extra.onlyInCrm) {
       if (targetLesson) {
@@ -3186,7 +3270,7 @@
       const l = lessons.find((x) => x.id === lessonId);
       const st = l?.students.find((s) => s.cid === cid);
       if (!l || !st || !kkModalState || kkModalState.lessonId !== lessonId || kkModalState.cid !== cid) return;
-      const existing = key === 'otherTask' ? 0 : Number(kkModalState.constCoins?.[key] || 0);
+      const existing = key === 'otherTask' ? Number(kkModalState.constOther || 0) : Number(kkModalState.constCoins?.[key] || 0);
       const cur = Number(kkModalState.form[key] || 0);
       const minDelta = -existing;
       kkModalState.form[key] = Math.max(minDelta, cur + delta);
@@ -3212,7 +3296,7 @@
     saveKkToErp: async (lessonId, cid) => {
       if (!kkModalState || kkModalState.lessonId !== lessonId || kkModalState.cid !== cid) return;
       if (!hasKkPayloadChanges(kkModalState)) return;
-      const snapshot = { ...kkModalState, form: { ...kkModalState.form }, constCoins: { ...kkModalState.constCoins } };
+      const snapshot = { ...kkModalState, form: { ...kkModalState.form }, constCoins: { ...kkModalState.constCoins }, constOther: Number(kkModalState.constOther || 0) };
       kkModalState = null;
       closeModalById(`kk-${cid}`);
       await saveKkSnapshotToErp(snapshot);
@@ -3992,21 +4076,23 @@
       const submitBtn = document.getElementById('ticket-submit-btn');
       if (submitBtn) submitBtn.disabled = true;
       try {
-        if (store.settings.b24Webhook) {
-          const res = await callBridge('B24_CALL', {
-            webhook: store.settings.b24Webhook,
-            method: 'im.message.add',
-            params: { DIALOG_ID: dialogId, MESSAGE: msgText }
-          });
-          if (!res?.ok) {
-            showToast(`Не удалось отправить в Б24 (${res?.error || 'ошибка'}) — сохранено локально`);
-          } else {
-            b24MessageId = res.data?.result || null;
-            showToast('Обращение отправлено в Битрикс24');
-          }
-        } else {
-          showToast('Сохранено локально (вебхук Б24 не указан)');
+        if (!store.settings.b24Webhook) {
+          try { await navigator.clipboard.writeText(msgText); } catch (e) {}
+          showToast('Не отправлено — вебхук Б24 не указан. Текст скопирован в буфер');
+          return;
         }
+        const res = await callBridge('B24_CALL', {
+          webhook: store.settings.b24Webhook,
+          method: 'im.message.add',
+          params: { DIALOG_ID: dialogId, MESSAGE: msgText }
+        });
+        if (!res?.ok) {
+          try { await navigator.clipboard.writeText(msgText); } catch (e) {}
+          showToast(`Не удалось отправить в Б24 (${res?.error || 'ошибка'}) — текст скопирован в буфер`);
+          return;
+        }
+        b24MessageId = res.data?.result || null;
+        showToast('Обращение отправлено в Битрикс24');
 
         store.tickets.unshift({
           id: `t-${Date.now()}`,
@@ -4014,10 +4100,12 @@
           level: meta.level,
           status: 'open',
           date: d.date || selectedDate,
+          group: d.group || '',
+          student: d.student || '',
           title,
-          b24DialogId: store.settings.b24Webhook && b24MessageId ? dialogId : null,
+          b24DialogId: dialogId,
           b24MessageId,
-          sentToB24: Boolean(b24MessageId),
+          sentToB24: true,
           sourceWarningId: d.sourceWarningId,
           unread: 0,
           messages: [{ self: true, author: 'Вы', text: msgText, time: nowStr }]
@@ -4042,17 +4130,19 @@
       if (!post || !text || pendingActions.has(`abs-reply-${lessonId}`)) return;
       pendingActions.add(`abs-reply-${lessonId}`);
       try {
-        let res = null;
-        if (store.settings.b24Webhook && post.dialogId) {
-          res = await callBridge('B24_CALL', {
-            webhook: store.settings.b24Webhook,
-            method: 'im.message.add',
-            params: { DIALOG_ID: post.dialogId, MESSAGE: text, ...(post.messageId ? { REPLY_ID: post.messageId } : {}) }
-          });
-          if (!res?.ok) {
-            showToast(`Не удалось отправить в Б24: ${res?.error || 'ошибка'}`);
-            return;
-          }
+        if (!store.settings.b24Webhook || !post.dialogId) {
+          try { await navigator.clipboard.writeText(text); } catch (e) {}
+          showToast('Не отправлено — вебхук Б24 не указан. Текст скопирован в буфер');
+          return;
+        }
+        const res = await callBridge('B24_CALL', {
+          webhook: store.settings.b24Webhook,
+          method: 'im.message.add',
+          params: { DIALOG_ID: post.dialogId, MESSAGE: text, ...(post.messageId ? { REPLY_ID: post.messageId } : {}) }
+        });
+        if (!res?.ok) {
+          showToast(`Не удалось отправить в Б24: ${res?.error || 'ошибка'}`);
+          return;
         }
         const b24Id = res?.data?.result ? String(res.data.result) : undefined;
         const nowStr = new Date().toLocaleString('ru-RU', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
@@ -4071,8 +4161,13 @@
       if (!t || !text || pendingActions.has(`reply-${id}`)) return;
       pendingActions.add(`reply-${id}`);
       try {
+        if (!store.settings.b24Webhook) {
+          try { await navigator.clipboard.writeText(text); } catch (e) {}
+          showToast('Не отправлено — вебхук Б24 не указан. Текст скопирован в буфер');
+          return;
+        }
         let res = null;
-        if (store.settings.b24Webhook && t.b24DialogId) {
+        if (t.b24DialogId) {
           res = await callBridge('B24_CALL', {
             webhook: store.settings.b24Webhook,
             method: 'im.message.add',
