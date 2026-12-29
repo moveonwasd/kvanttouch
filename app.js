@@ -1,11 +1,11 @@
 /* ============================================================================
-   ((квантtouch)) v2.9.7 — Core Controller
+   ((квантtouch)) v2.9.8 — Core Controller
    ============================================================================ */
 
 (() => {
   'use strict';
 
-  const REQUIRED_SCRIPT_VERSION = '2.9.4';
+  const REQUIRED_SCRIPT_VERSION = '2.9.8';
   const B24_CHAT_SUPPORT = 'chat2915753'; // Поддержка: педагоги и админы
   const B24_CHAT_ZERO = 'chat2916055';    // Поддержка: новые клиенты + нулевые уроки
   const B24_CHAT_SEARCH = 'chat5284931';  // Поиск учеников(преподаватели)
@@ -3967,7 +3967,7 @@
       if (!l?.crm || pendingActions.has(`conduct-${lessonId}`)) return;
       const willCloseErp = Boolean(l.erp && l.erp.lifecycleState !== 'completed' && !l.erp.endAt && l.erp.detail?.selfServiceAllowed !== false);
       const presentCount = l.students.filter((st) => st.inCrm && getStudentDraft(l, st).present).length;
-      const executeConduct = async () => {
+      const executeConduct = async (durationMinOverride = null) => {
         if (pendingActions.has(`conduct-${lessonId}`)) return;
         pendingActions.add(`conduct-${lessonId}`);
         try {
@@ -3984,9 +3984,19 @@
           // Conduct in CRM FIRST so ERP is never closed while CRM stays planned
           const topicToSend = draft.topicOverride || (l.title !== 'Неизвестно' ? l.title : '');
           const videoToSend = String(draft.videoUrl ?? l.crm?.videoUrl ?? '').trim();
+          const newEndMin = durationMinOverride ? l.startMin + durationMinOverride : null;
+          const newEndTime = newEndMin !== null
+            ? `${String(Math.floor(newEndMin / 60) % 24).padStart(2, '0')}:${String(newEndMin % 60).padStart(2, '0')}`
+            : null;
           const crmRes = await callBridge('CRM_CONDUCT', {
             lessonId: l.crm.crmId,
-            data: { note: draft.note, topic: topicToSend, videoUrl: videoToSend, students: studentsMap }
+            data: {
+              note: draft.note,
+              topic: topicToSend,
+              videoUrl: videoToSend,
+              students: studentsMap,
+              ...(durationMinOverride ? { durationMin: durationMinOverride, newEndTime } : {})
+            }
           });
           if (!crmRes?.ok) {
             showToast(`Не удалось провести в CRM: ${crmRes?.error || 'ошибка'}`);
@@ -4063,20 +4073,37 @@
           pendingActions.delete(`conduct-${lessonId}`);
         }
       };
-      if (willCloseErp || presentCount === 0) {
-        const parts = [];
-        if (presentCount === 0) parts.push('Никто не отмечен присутствующим.');
-        if (willCloseErp) parts.push('Урок проведётся в CRM и закроется в ERP (необратимо).');
+      const continueConduct = (durationOverride) => {
+        if (willCloseErp || presentCount === 0) {
+          const parts = [];
+          if (presentCount === 0) parts.push('Никто не отмечен присутствующим.');
+          if (willCloseErp) parts.push('Урок проведётся в CRM и закроется в ERP (необратимо).');
+          if (durationOverride) parts.push(`Длительность в CRM будет изменена на ${durationOverride} мин.`);
+          openConfirmModal({
+            title: 'Провести урок?',
+            text: parts.join(' '),
+            confirmLabel: willCloseErp ? 'Провести и закрыть' : 'Провести всё равно',
+            cancelLabel: 'Отмена',
+            onConfirm: () => executeConduct(durationOverride)
+          });
+          return;
+        }
+        executeConduct(durationOverride);
+      };
+
+      const needsDurationPrompt = l.type === 'group' && presentCount === 1 && (l.endMin - l.startMin) > 60;
+      if (needsDurationPrompt) {
         openConfirmModal({
-          title: 'Провести урок?',
-          text: parts.join(' '),
-          confirmLabel: willCloseErp ? 'Провести и закрыть' : 'Провести всё равно',
-          cancelLabel: 'Отмена',
-          onConfirm: executeConduct
+          title: 'Изменить длительность?',
+          text: 'Отмечен только один ученик. Поменять длительность урока в CRM на 60 минут?',
+          confirmLabel: 'Да, 60 минут',
+          cancelLabel: 'Оставить как есть',
+          onConfirm: () => continueConduct(60),
+          onCancel: () => continueConduct(null)
         });
         return;
       }
-      executeConduct();
+      continueConduct(null);
     },
     closeErpOnlyLesson: (lessonId) => {
       const l = lessons.find((x) => x.id === lessonId);
