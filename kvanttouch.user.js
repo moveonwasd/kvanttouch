@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         ((квантtouch))
 // @namespace    https://moveonwasd.github.io/kvanttouch/
-// @version      2.7.3
+// @version      2.7.4
 // @description  Мост для синхронизации AlfaCRM, ERP Квантастика, Контур.Толк и Битрикс24 в едином интерфейсе ((квантtouch))
 // @author       Kvantastica
 // @updateURL    https://moveonwasd.github.io/kvanttouch/kvanttouch.user.js
@@ -31,7 +31,7 @@
     'use strict';
 
     const host = window.location.hostname;
-    const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info.script) ? GM_info.script.version : '2.7.3';
+    const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info.script) ? GM_info.script.version : '2.7.4';
     const STORE_KEY = 'kvant_touch_store_v2';
 
     const CRM_BASE = 'https://codeclassonline.s20.online';
@@ -943,7 +943,7 @@
             console.log('[kvanttouch] erpSaveCoins gmRequest result:', { ok: r.ok, status: r.status, authRequired: r.authRequired, error: r.error, data: r.data });
             return r;
         });
-        console.log('[kvanttouch] erpSaveCoins FINAL result:', { ok: gmRes?.ok, status: gmRes?.status, data: gmRes?.data });
+        console.log('[kvanttouch] erpSaveCoins FINAL result:', { ok: gmRes?.ok, status: gmRes?.status, data: gmRes?.data, _debug: gmRes?._debug });
         return gmRes;
     }
 
@@ -1427,10 +1427,13 @@
                 if (!isNumId(payload?.userId) || !isNumId(payload?.journalId)) {
                     result = { ok: false, error: 'Некорректные userId/journalId' };
                 } else {
-                    result = await sameOriginFetch('/api/admin/coin/add-form', {
+                    const beforeGet = await sameOriginFetch(`/api/admin/coin/list/user/${encodeURIComponent(payload.userId)}/journal/${encodeURIComponent(payload.journalId)}`);
+                    const postRes = await sameOriginFetch('/api/admin/coin/add-form', {
                         method: 'POST',
                         body: JSON.stringify({ form: payload.form, user_id: payload.userId, journal_id: payload.journalId })
                     });
+                    const afterGet = await sameOriginFetch(`/api/admin/coin/list/user/${encodeURIComponent(payload.userId)}/journal/${encodeURIComponent(payload.journalId)}`);
+                    result = { ...postRes, _debug: { beforeWin: beforeGet?.data?.result?.winMyQuiz, beforeHw3: beforeGet?.data?.result?.homeWork3, sent: payload.form, afterWin: afterGet?.data?.result?.winMyQuiz, afterHw3: afterGet?.data?.result?.homeWork3 } };
                 }
             } else if (action === 'LIST_COINS') {
                 result = (isNumId(payload?.userId) && isNumId(payload?.journalId))
