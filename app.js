@@ -1,5 +1,5 @@
 /* ============================================================================
-   ((квантtouch)) v2.9.8 — Core Controller
+   ((квантtouch)) v2.9.9 — Core Controller
    ============================================================================ */
 
 (() => {
@@ -1006,15 +1006,18 @@
         const pop = popovers[String(c.id)] || { students: {} };
         const customers = Object.entries(c.customers || {}).map(([id, name]) => {
           const pInfo = pop.students[id] || {};
+          const rawName = String(name || '');
+          const isStrike = /<(strike|s|del)\b/i.test(rawName);
+          const cleanName = rawName.replace(/<[^>]*>/g, '').replace(/\s+/g, ' ').trim();
           return {
             cid: id,
-            name,
+            name: cleanName,
             inCrm: true,
             inErp: false,
             connectedInErp: false,
             balance: pInfo.balance ?? null,
             balanceUntil: pInfo.balanceUntil ?? null,
-            paused: Boolean(pInfo.paused),
+            paused: Boolean(pInfo.paused || isStrike),
             pauseRange: pInfo.pauseRange || null,
             streak: store.streaks[id] || 0
           };
