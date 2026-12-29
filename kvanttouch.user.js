@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         ((квантtouch))
 // @namespace    https://moveonwasd.github.io/kvanttouch/
-// @version      2.8.5
+// @version      2.9.1
 // @description  Мост для синхронизации AlfaCRM, ERP Квантастика, Контур.Толк и Битрикс24 в едином интерфейсе ((квантtouch))
 // @author       Kvantastica
 // @updateURL    https://moveonwasd.github.io/kvanttouch/kvanttouch.user.js
@@ -32,7 +32,7 @@
     'use strict';
 
     const host = window.location.hostname;
-    const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info.script) ? GM_info.script.version : '2.8.5';
+    const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info.script) ? GM_info.script.version : '2.9.1';
     const STORE_KEY = 'kvant_touch_store_v2';
 
     const CRM_BASE = 'https://codeclassonline.s20.online';
@@ -62,7 +62,6 @@
                             finalUrl.includes('/login') ||
                             finalUrl.includes('/auth') ||
                             res.status === 401 ||
-                            res.status === 403 ||
                             res.status === 419 ||
                             (options.expectJson && text.startsWith('<'));
 
@@ -90,7 +89,7 @@
                         }
                     },
                     onerror: () => resolve({ ok: false, unreachable: true, error: 'Ошибка сети' }),
-                    ontimeout: () => resolve({ ok: false, unreachable: true, error: 'Таймаут (12с)' }),
+                    ontimeout: () => resolve({ ok: false, unreachable: true, error: `Таймаут (${Math.round((options.timeout || 12000) / 1000)}с)` }),
                     onabort: () => resolve({ ok: false, unreachable: true, error: 'Запрос прерван' })
                 });
             } catch (err) {
@@ -875,7 +874,12 @@
     }
 
     async function erpApiWithFallback(action, payload, xhrFn) {
-        const res = await xhrFn();
+        let res = await xhrFn(false);
+        if (!res.ok && res.status === 419) {
+            cachedErpCsrf = null;
+            cachedErpCsrfAt = 0;
+            res = await xhrFn(true);
+        }
         if (!res.ok && res.authRequired) {
             const bridge = await callErpTabBridge(action, payload);
             if (bridge) return bridge;
@@ -884,11 +888,12 @@
     }
 
     async function erpStartLesson(scheduleId) {
-        return erpApiWithFallback('START', { scheduleId }, async () => {
-            const csrf = await getErpCsrfToken(false);
+        const sid = encodeURIComponent(String(scheduleId ?? ''));
+        return erpApiWithFallback('START', { scheduleId }, async (forceCsrf) => {
+            const csrf = await getErpCsrfToken(forceCsrf);
             return gmRequest({
                 method: 'POST',
-                url: `${ERP_BASE}/api/admin/teacher/study/lessons/${scheduleId}`,
+                url: `${ERP_BASE}/api/admin/teacher/study/lessons/${sid}`,
                 expectJson: true,
                 headers: { ...erpHeaders, ...(csrf ? { 'X-CSRF-TOKEN': csrf } : {}) }
             });
@@ -896,18 +901,19 @@
     }
 
     async function erpFinishLesson(scheduleId, lessonCommunicationsEnabled, force = false) {
-        return erpApiWithFallback('FINISH', { scheduleId, lessonCommunicationsEnabled, force: Boolean(force) }, async () => {
-            const csrf = await getErpCsrfToken(false);
+        const sid = encodeURIComponent(String(scheduleId ?? ''));
+        return erpApiWithFallback('FINISH', { scheduleId, lessonCommunicationsEnabled, force: Boolean(force) }, async (forceCsrf) => {
+            const csrf = await getErpCsrfToken(forceCsrf);
             if (lessonCommunicationsEnabled) {
                 await gmRequest({
-                    url: `${ERP_BASE}/api/admin/teacher/study/lessons/${scheduleId}/summary`,
+                    url: `${ERP_BASE}/api/admin/teacher/study/lessons/${sid}/summary`,
                     expectJson: true,
-                    headers: erpHeaders
+                    headers: { ...erpHeaders, ...(csrf ? { 'X-CSRF-TOKEN': csrf } : {}) }
                 });
             }
             const res = await gmRequest({
                 method: 'POST',
-                url: `${ERP_BASE}/api/admin/teacher/study/lessons/${scheduleId}/finish${force ? '?force' : ''}`,
+                url: `${ERP_BASE}/api/admin/teacher/study/lessons/${sid}/finish${force ? '?force' : ''}`,
                 data: JSON.stringify({ summary_message: '', skip_summary: true }),
                 expectJson: true,
                 headers: { ...erpHeaders, 'Content-Type': 'application/json', ...(csrf ? { 'X-CSRF-TOKEN': csrf } : {}) }
@@ -920,10 +926,12 @@
     }
 
     async function erpListCoins(userId, journalId) {
-        return erpApiWithFallback('LIST_COINS', { userId, journalId }, async () => {
-            const csrf = await getErpCsrfToken(false);
+        const uid = encodeURIComponent(String(userId ?? ''));
+        const jid = encodeURIComponent(String(journalId ?? ''));
+        return erpApiWithFallback('LIST_COINS', { userId, journalId }, async (forceCsrf) => {
+            const csrf = await getErpCsrfToken(forceCsrf);
             return gmRequest({
-                url: `${ERP_BASE}/api/admin/coin/list/user/${userId}/journal/${journalId}`,
+                url: `${ERP_BASE}/api/admin/coin/list/user/${uid}/journal/${jid}`,
                 expectJson: true,
                 headers: { ...erpHeaders, ...(csrf ? { 'X-CSRF-TOKEN': csrf } : {}) }
             });
@@ -931,10 +939,12 @@
     }
 
     async function erpDeleteCoin(coinId, userId) {
-        return erpApiWithFallback('DELETE_COIN', { coinId, userId }, async () => {
-            const csrf = await getErpCsrfToken(false);
+        const cid = encodeURIComponent(String(coinId ?? ''));
+        const uid = encodeURIComponent(String(userId ?? ''));
+        return erpApiWithFallback('DELETE_COIN', { coinId, userId }, async (forceCsrf) => {
+            const csrf = await getErpCsrfToken(forceCsrf);
             return gmRequest({
-                url: `${ERP_BASE}/api/admin/coin/delete/${coinId}/${userId}`,
+                url: `${ERP_BASE}/api/admin/coin/delete/${cid}/${uid}`,
                 expectJson: true,
                 headers: { ...erpHeaders, ...(csrf ? { 'X-CSRF-TOKEN': csrf } : {}) }
             });
@@ -945,6 +955,7 @@
 
     let cachedErpCsrf = null;
     let cachedErpCsrfAt = 0;
+    let erpCsrfPromise = null;
 
     async function getErpCookieInfo() {
         if (typeof GM_cookie === 'undefined' || typeof GM_cookie.list !== 'function') return { cookie: '', xsrf: '' };
@@ -965,21 +976,30 @@
 
     async function getErpCsrfToken(force = false, cookieHeader = '') {
         if (!force && cachedErpCsrf && (Date.now() - cachedErpCsrfAt) < 30 * 60 * 1000) return cachedErpCsrf;
-        const r = await gmRequest({
-            url: `${ERP_BASE}/admin/teacher-study`,
-            expectJson: false,
-            ...(cookieHeader ? { cookie: cookieHeader } : {}),
-            headers: erpHeaders
-        });
-        if (!r.ok || !r.text) return '';
-        const m = r.text.match(/<meta\s+name=["']csrf-token["']\s+content=["']([^"']+)["']/i)
-            || r.text.match(/content=["']([^"']+)["']\s+name=["']csrf-token["']/i);
-        if (m && m[1]) {
-            cachedErpCsrf = m[1];
-            cachedErpCsrfAt = Date.now();
-            return cachedErpCsrf;
+        if (!force && erpCsrfPromise) return erpCsrfPromise;
+        const p = (async () => {
+            const r = await gmRequest({
+                url: `${ERP_BASE}/admin/teacher-study`,
+                expectJson: false,
+                ...(cookieHeader ? { cookie: cookieHeader } : {}),
+                headers: erpHeaders
+            });
+            if (!r.ok || !r.text) return '';
+            const m = r.text.match(/<meta\s+name=["']csrf-token["']\s+content=["']([^"']+)["']/i)
+                || r.text.match(/content=["']([^"']+)["']\s+name=["']csrf-token["']/i);
+            if (m && m[1]) {
+                cachedErpCsrf = m[1];
+                cachedErpCsrfAt = Date.now();
+                return cachedErpCsrf;
+            }
+            return '';
+        })();
+        erpCsrfPromise = p;
+        try {
+            return await p;
+        } finally {
+            if (erpCsrfPromise === p) erpCsrfPromise = null;
         }
-        return '';
     }
 
     async function erpSaveCoins(userId, journalId, formObj, reqId) {
@@ -994,26 +1014,36 @@
         }
         handledSaveReqs.set(dedupeKey, now);
         console.log('[kvanttouch] erpSaveCoins EXEC:', { userId, journalId, reqId, formObj, scriptVer: SCRIPT_VERSION });
-        const gmRes = await erpApiWithFallback('SAVE_COINS', { userId, journalId, form: formObj }, async () => {
-            const { cookie, xsrf } = await getErpCookieInfo();
-            const csrf = await getErpCsrfToken(false, cookie);
-            const hdrs = {
-                ...erpHeaders,
-                'Content-Type': 'application/json',
-                ...(csrf ? { 'X-CSRF-TOKEN': csrf } : {}),
-                ...(xsrf ? { 'X-XSRF-TOKEN': xsrf } : {})
-            };
-            const r = await gmRequest({
-                method: 'POST',
-                url: `${ERP_BASE}/api/admin/coin/add-form`,
-                data: JSON.stringify({ form: formObj, user_id: userId, journal_id: journalId }),
-                expectJson: true,
-                ...(cookie ? { cookie } : {}),
-                headers: hdrs
+        let gmRes;
+        try {
+            gmRes = await erpApiWithFallback('SAVE_COINS', { userId, journalId, form: formObj }, async (forceCsrf) => {
+                const { cookie, xsrf } = await getErpCookieInfo();
+                const csrf = await getErpCsrfToken(forceCsrf, cookie);
+                const hdrs = {
+                    ...erpHeaders,
+                    'Content-Type': 'application/json',
+                    ...(csrf ? { 'X-CSRF-TOKEN': csrf } : {}),
+                    ...(xsrf ? { 'X-XSRF-TOKEN': xsrf } : {})
+                };
+                const r = await gmRequest({
+                    method: 'POST',
+                    url: `${ERP_BASE}/api/admin/coin/add-form`,
+                    data: JSON.stringify({ form: formObj, user_id: userId, journal_id: journalId }),
+                    expectJson: true,
+                    ...(cookie ? { cookie } : {}),
+                    headers: hdrs
+                });
+                if (r.ok && (r.data?.success === false || r.data?.error)) {
+                    return { ok: false, status: r.status, data: r.data, error: String(r.data.error || r.data.message || 'Ошибка ERP') };
+                }
+                console.log('[kvanttouch] erpSaveCoins gmRequest result:', { ok: r.ok, status: r.status, authRequired: r.authRequired, hasCsrf: Boolean(csrf), hasCookie: Boolean(cookie), error: r.error });
+                return r;
             });
-            console.log('[kvanttouch] erpSaveCoins gmRequest result:', { ok: r.ok, status: r.status, authRequired: r.authRequired, hasCsrf: Boolean(csrf), hasCookie: Boolean(cookie), error: r.error });
-            return r;
-        });
+        } catch (err) {
+            handledSaveReqs.delete(dedupeKey);
+            throw err;
+        }
+        if (!gmRes?.ok) handledSaveReqs.delete(dedupeKey);
         console.log('[kvanttouch] erpSaveCoins FINAL result:', { ok: gmRes?.ok, status: gmRes?.status, data: gmRes?.data });
         return gmRes;
     }
@@ -1028,7 +1058,7 @@
         if (!/^[a-z0-9_.]+$/i.test(method || '')) {
             return { ok: false, error: 'Недопустимый метод API Б24' };
         }
-        const clean = webhookBase.replace(/\/+$/, '');
+        const clean = `${parsed.origin}${parsed.pathname}`.replace(/\/+$/, '');
         const res = await gmRequest({
             method: 'POST',
             url: `${clean}/${method}.json`,
@@ -1064,6 +1094,7 @@
             if (!event.data || event.data.source !== 'KVANT_UI') return;
             const { type, requestId, payload } = event.data;
 
+            try {
             if (type === 'PING') {
                 send('BRIDGE_READY', { version: SCRIPT_VERSION, store: GM_getValue(STORE_KEY, null) }, requestId);
             } else if (type === 'STORE_SAVE') {
@@ -1145,7 +1176,7 @@
                     gmRequest({ url: `${talkOrigin}/api/recordings?skip=0&top=50&initiator=true`, expectJson: true, headers: jsonHdr }),
                     gmRequest({ url: `${talkOrigin}/api/recordings?skip=0&top=50&initiator=false`, expectJson: true, headers: jsonHdr })
                 ]);
-                if (mineRes.authRequired || allRes.authRequired || mineRes.status === 401 || mineRes.status === 403 || allRes.status === 401 || allRes.status === 403) {
+                if (mineRes.authRequired || mineRes.status === 401 || (!mineRes.ok && (allRes.authRequired || allRes.status === 401))) {
                     send('ACTION_RESULT', { ok: false, authRequired: true, error: 'Не выполнен вход в Контур.Толк' }, requestId);
                     return;
                 }
@@ -1360,6 +1391,11 @@
                     send('ACTION_RESULT', { ok: false, error: 'Не указана корректная ссылка на Контур.Толк' }, requestId);
                 }
             }
+            } catch (err) {
+                console.error(`[kvanttouch] bridge handler ${type} failed:`, err);
+                const replyType = type === 'FETCH_TODAY' ? 'TODAY_DATA' : 'ACTION_RESULT';
+                send(replyType, { ok: false, error: `Ошибка скрипта: ${err?.message || err}` }, requestId);
+            }
         });
 
         send('BRIDGE_READY', { version: SCRIPT_VERSION, store: GM_getValue(STORE_KEY, null) });
@@ -1368,7 +1404,7 @@
     // -------------------------------------------------------------------------
     // ROLE 2: ERP SAME-ORIGIN WORKER
     // -------------------------------------------------------------------------
-    else if (host.includes('erp.kvantastica.ru')) {
+    else if (host === 'erp.kvantastica.ru') {
         function buildErpSameOriginHeaders(jsonBody) {
             const headers = { 'Accept': 'application/json, text/plain, */*', 'X-Requested-With': 'XMLHttpRequest' };
             if (jsonBody) headers['Content-Type'] = 'application/json';
@@ -1685,7 +1721,7 @@
             const toast = document.createElement('div');
             toast.style.cssText = 'position:fixed;top:60px;right:18px;z-index:999999;background:rgba(33,0,63,0.96);color:#F6E9FF;border-radius:14px;padding:12px 16px;font-family:"TikTok Sans",system-ui,sans-serif;font-size:13.5px;box-shadow:0 14px 36px rgba(0,0,0,.45),inset 0 1px 0 rgba(246,233,255,.12);max-width:360px;';
             const head = document.createElement('div');
-            head.style.cssText = 'font-size:12px;font-weight:700;color:#E2FA00;margin-bottom:4px;';
+            head.style.cssText = 'font-size:12px;font-weight:700;color:#F6E9FF;margin-bottom:4px;';
             head.textContent = '((квантtouch))';
             const body = document.createElement('div');
             body.textContent = 'Открываем последнюю запись и включаем доступ по ссылке…';
@@ -1860,7 +1896,7 @@
         const pill = document.createElement('div');
         pill.style.cssText = 'position:fixed;top:60px;right:18px;z-index:999999;background:rgba(33,0,63,0.96);color:#F6E9FF;border-radius:14px;padding:12px 16px;font-family:"TikTok Sans",system-ui,sans-serif;font-size:13.5px;line-height:1.4;box-shadow:0 14px 36px rgba(0,0,0,.45),inset 0 1px 0 rgba(246,233,255,.12);max-width:340px;cursor:pointer;transition:opacity 240ms ease,transform 240ms ease;';
         const titleLine = document.createElement('div');
-        titleLine.style.cssText = 'font-size:12px;font-weight:700;color:#E2FA00;margin-bottom:4px;letter-spacing:0.01em;';
+        titleLine.style.cssText = 'font-size:12px;font-weight:700;color:#F6E9FF;margin-bottom:4px;letter-spacing:0.01em;';
         titleLine.textContent = '((квантtouch))';
         const statusSpan = document.createElement('div');
         statusSpan.textContent = recordName ? `Запись: «${recordName}»` : 'Запуск записи…';
