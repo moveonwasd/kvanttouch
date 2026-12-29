@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         ((квантtouch))
 // @namespace    https://moveonwasd.github.io/kvanttouch/
-// @version      2.8.1
+// @version      2.8.2
 // @description  Мост для синхронизации AlfaCRM, ERP Квантастика, Контур.Толк и Битрикс24 в едином интерфейсе ((квантtouch))
 // @author       Kvantastica
 // @updateURL    https://moveonwasd.github.io/kvanttouch/kvanttouch.user.js
@@ -32,7 +32,7 @@
     'use strict';
 
     const host = window.location.hostname;
-    const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info.script) ? GM_info.script.version : '2.8.1';
+    const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info.script) ? GM_info.script.version : '2.8.2';
     const STORE_KEY = 'kvant_touch_store_v2';
 
     const CRM_BASE = 'https://codeclassonline.s20.online';
@@ -872,17 +872,10 @@
     }
 
     async function erpApiWithFallback(action, payload, xhrFn) {
-        if (Date.now() < erpGmAuthBypassUntil) {
-            const bridge = await callErpTabBridge(action, payload);
-            if (bridge) return bridge;
-        }
         const res = await xhrFn();
         if (!res.ok && res.authRequired) {
-            erpGmAuthBypassUntil = Date.now() + 5 * 60 * 1000;
             const bridge = await callErpTabBridge(action, payload);
             if (bridge) return bridge;
-        } else if (res.ok) {
-            erpGmAuthBypassUntil = 0;
         }
         return res;
     }
