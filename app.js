@@ -1,5 +1,5 @@
 /* ============================================================================
-   ((квантtouch)) v2.9.2 — Core Controller
+   ((квантtouch)) v2.9.3 — Core Controller
    ============================================================================ */
 
 (() => {
@@ -97,6 +97,7 @@
       drafts: {},       // lessonId -> { note, updatedAt, students: { [cid]: { present, reasonId, studentNote, kkForm } } }
       streaks: {},      // studentName/id -> number
       streakMeta: {},   // studentName/id -> lastSeen timestamp
+      streakLastLesson: {}, // studentName/id -> last lessonId counted (prevents double-count)
       absentSent: {},   // lessonId -> timestamp
       absentPosts: {},  // lessonId -> { dialogId, messageId, sentAt, text, messages, unread }
       kkOtherMeta: {},  // `${userId}:${journalId}` -> { count, updatedAt }
@@ -1195,8 +1196,9 @@
         }
 
         const allFrozen = crm.customers.length > 0 && crm.customers.every((c) => c.paused);
-        if (allFrozen && crm.status === '1') {
-          addWarn('frozen_came', 'Возможно, никто не придёт');
+        const allUnavailable = crm.customers.length > 0 && crm.customers.every((c) => c.paused || (c.balance != null && c.balance <= 0));
+        if (allUnavailable && crm.status === '1') {
+          addWarn(allFrozen ? 'frozen_came' : 'no_lessons', 'Возможно, никто не придёт');
         }
       }
 
@@ -2320,11 +2322,13 @@
     if (l.crm && l.status === '3') {
       footerActions.push(`<button class="pill-btn white" onclick="saveConductedCrmAction('${esc(l.id)}')">${icon('check')}<span>Сохранить в CRM</span></button>`);
     }
-    if (l.erp && !l.erp.startAt && !l.erp.endAt && l.erp.lifecycleState !== 'completed' && l.erp.flag) {
+    // Recoverable split-brain: show ONLY "Закрыть в ERP" on ERP-only OR CRM-closed/canceled lessons where ERP is still open
+    // (auto-starts ERP before finishing if not started yet)
+    const showCloseErp = Boolean(l.erp && l.erp.lifecycleState !== 'completed' && !l.erp.endAt && l.erp.detail?.selfServiceAllowed !== false && (!l.crm || l.status === '2' || l.status === '3'));
+    if (!showCloseErp && l.erp && !l.erp.startAt && !l.erp.endAt && l.erp.lifecycleState !== 'completed' && l.erp.flag) {
       footerActions.push(`<button class="pill-btn ghost" onclick="startErpManualAction('${esc(l.id)}')">${icon('pres')}<span>Начать в ERP</span></button>`);
     }
-    // Recoverable split-brain: show "Закрыть в ERP" on ERP-only OR CRM-closed/canceled lessons where ERP is still open
-    if (l.erp && l.erp.lifecycleState !== 'completed' && !l.erp.endAt && l.erp.detail?.selfServiceAllowed !== false && (!l.crm || l.status === '2' || l.status === '3')) {
+    if (showCloseErp) {
       const canCloseNow = l.erp.flag || l.date < getTodayISO() || nowMin >= l.startMin;
       if (canCloseNow) {
         footerActions.push(`<button class="pill-btn white" onclick="closeErpOnlyLesson('${esc(l.id)}')">${icon('check')}<span>Закрыть в ERP</span></button>`);
@@ -3921,7 +3925,32 @@
             showToast(`Не удалось провести в CRM: ${crmRes?.error || 'ошибка'}`);
             return;
           }
+          // Update attendance streaks once per lesson per student
+          store.streaks = store.streaks || {};
+          store.streakMeta = store.streakMeta || {};
+          store.streakLastLesson = store.streakLastLesson || {};
+          let streakChanged = false;
+          const nowTs = Date.now();
+          l.students.filter((st) => st.inCrm && !st.paused).forEach((st) => {
+            if (store.streakLastLesson[st.cid] === l.id) return;
+            const sd = getStudentDraft(l, st);
+            if (sd.present) {
+              store.streaks[st.cid] = (Number(store.streaks[st.cid]) || 0) + 1;
+            } else {
+              delete store.streaks[st.cid];
+            }
+            store.streakMeta[st.cid] = nowTs;
+            store.streakLastLesson[st.cid] = l.id;
+            st.streak = Number(store.streaks[st.cid] || 0);
+            streakChanged = true;
+          });
+          if (streakChanged) persistStore();
+
           if (willCloseErp) {
+            if (!l.erp.startAt) {
+              const startRes = await callBridge('ERP_START', { scheduleId: l.erp.scheduleId });
+              if (startRes?.ok) l.erp.startAt = new Date().toISOString();
+            }
             const erpRes = await callBridge('ERP_FINISH', {
               scheduleId: l.erp.scheduleId,
               lessonCommunicationsEnabled: Boolean(l.erp.detail?.lessonCommunicationsEnabled)
@@ -3994,6 +4023,14 @@
           if (pendingActions.has(`erpclose-${lessonId}`)) return;
           pendingActions.add(`erpclose-${lessonId}`);
           try {
+            if (!l.erp.startAt) {
+              const startRes = await callBridge('ERP_START', { scheduleId: l.erp.scheduleId });
+              if (!startRes?.ok && startRes?.status !== 400 && startRes?.status !== 422) {
+                showToast(`Не удалось открыть урок в ERP: ${startRes?.error || 'ошибка'}`);
+                return;
+              }
+              if (startRes?.ok) l.erp.startAt = new Date().toISOString();
+            }
             const res = await callBridge('ERP_FINISH', {
               scheduleId: l.erp.scheduleId,
               lessonCommunicationsEnabled: Boolean(l.erp.detail?.lessonCommunicationsEnabled)
