@@ -417,12 +417,8 @@ textarea:focus-visible {
   padding: 16px 20px;
   font-size: 15px;
   line-height: 1.4;
-  cursor: pointer;
   text-decoration: none;
   transition: background var(--t-fast), transform var(--t-fast);
-}
-.system-notice:hover {
-  background: var(--accent-yellow-hover);
 }
 .system-notice strong {
   font-weight: 700;
@@ -1357,9 +1353,10 @@ textarea:focus-visible {
 }
 .kk-item {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 14px;
+  gap: 10px 14px;
   background: var(--surface-row);
   border-radius: var(--radius-row);
   padding: 12px 16px;
@@ -1381,6 +1378,7 @@ textarea:focus-visible {
   padding: 7px 14px;
   font-size: 14px;
   font-weight: 500;
+  font-variant-numeric: tabular-nums;
   background: var(--surface-control);
   color: var(--ink-white);
   cursor: pointer;
@@ -1503,6 +1501,10 @@ textarea:focus-visible {
   background-color: var(--surface-row);
   color: var(--ink-white);
   border: 1.5px solid rgba(233, 214, 255, 0.62);
+}
+.rec-native-select:hover {
+  background-color: rgba(246, 233, 255, 0.16);
+  border-color: rgba(233, 214, 255, 0.85);
 }
 .rec-trigger-label {
   flex: 1;
