@@ -1,5 +1,5 @@
 /* ============================================================================
-   ((квантtouch)) v2.9.6 — Core Controller
+   ((квантtouch)) v2.9.7 — Core Controller
    ============================================================================ */
 
 (() => {
@@ -2372,6 +2372,11 @@
               const badge = unread > 0 ? `<span class="pill-badge">+${unread}</span>` : '';
               return `<button class="pill-btn ${unread > 0 ? 'white' : 'ghost'}" type="button" onclick="openAbsentPostModal('${esc(l.id)}')">${icon('chat')}<span>${absentBtnText}</span>${badge}</button>`;
             }
+            const activeCrmCount = l.students.filter((st) => st.inCrm && !st.paused);
+            const absentCount = activeCrmCount.filter((st) => !getStudentDraft(l, st).present).length;
+            if (absentCount === 0) {
+              return `<button class="pill-btn ghost" type="button" disabled title="Все активные ученики отмечены присутствующими">${icon('chat')}<span>${absentBtnText}</span></button>`;
+            }
             const isZeroLesson = isZeroLessonText(l.title) || isZeroLessonText(l.erp?.lessonTitle) || isZeroLessonText(l.entityName) || isZeroLessonText(l.crm?.title) || isZeroLessonText(l.crm?.topic);
             const wait5Min = !isZeroLesson && l.date === getTodayISO() && nowMin < l.startMin + 5;
             if (wait5Min) {
@@ -3680,6 +3685,10 @@
       const crmStudents = l.students.filter((st) => st.inCrm);
       const activeCrm = crmStudents.filter((st) => !st.paused);
       const absentStudents = activeCrm.filter((st) => !getStudentDraft(l, st).present);
+      if (absentStudents.length === 0) {
+        showToast('Нет отсутствующих учеников');
+        return;
+      }
       const absent = absentStudents.map((st) => st.name);
       const frozen = crmStudents.filter((st) => st.paused).map((st) => st.name);
       const nobodyCame = activeCrm.length > 0 && absent.length === activeCrm.length;
@@ -3734,7 +3743,9 @@
           if (hasNoPatronymic) return `${st.name} (к д.р. нет доступа)`;
           return st.name;
         });
-        text = [l.entityName, ...aiLines].filter(Boolean).join('\n');
+        const singleSameName = aiLines.length === 1 && l.entityName
+          && l.entityName.trim().toLowerCase() === String(absentStudents[0]?.name || '').trim().toLowerCase();
+        text = (singleSameName ? aiLines : [l.entityName, ...aiLines]).filter(Boolean).join('\n');
       }
 
       const doSend = async (finalText) => {
