@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         ((квантtouch))
 // @namespace    https://moveonwasd.github.io/kvanttouch/
-// @version      2.8.2
+// @version      2.8.3
 // @description  Мост для синхронизации AlfaCRM, ERP Квантастика, Контур.Толк и Битрикс24 в едином интерфейсе ((квантtouch))
 // @author       Kvantastica
 // @updateURL    https://moveonwasd.github.io/kvanttouch/kvanttouch.user.js
@@ -32,7 +32,7 @@
     'use strict';
 
     const host = window.location.hostname;
-    const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info.script) ? GM_info.script.version : '2.8.2';
+    const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info.script) ? GM_info.script.version : '2.8.3';
     const STORE_KEY = 'kvant_touch_store_v2';
 
     const CRM_BASE = 'https://codeclassonline.s20.online';
@@ -881,16 +881,20 @@
     }
 
     async function erpStartLesson(scheduleId) {
-        return erpApiWithFallback('START', { scheduleId }, () => gmRequest({
-            method: 'POST',
-            url: `${ERP_BASE}/api/admin/teacher/study/lessons/${scheduleId}`,
-            expectJson: true,
-            headers: erpHeaders
-        }));
+        return erpApiWithFallback('START', { scheduleId }, async () => {
+            const csrf = await getErpCsrfToken(false);
+            return gmRequest({
+                method: 'POST',
+                url: `${ERP_BASE}/api/admin/teacher/study/lessons/${scheduleId}`,
+                expectJson: true,
+                headers: { ...erpHeaders, ...(csrf ? { 'X-CSRF-TOKEN': csrf } : {}) }
+            });
+        });
     }
 
     async function erpFinishLesson(scheduleId, lessonCommunicationsEnabled, force = false) {
         return erpApiWithFallback('FINISH', { scheduleId, lessonCommunicationsEnabled, force: Boolean(force) }, async () => {
+            const csrf = await getErpCsrfToken(false);
             if (lessonCommunicationsEnabled) {
                 await gmRequest({
                     url: `${ERP_BASE}/api/admin/teacher/study/lessons/${scheduleId}/summary`,
@@ -903,7 +907,7 @@
                 url: `${ERP_BASE}/api/admin/teacher/study/lessons/${scheduleId}/finish${force ? '?force' : ''}`,
                 data: JSON.stringify({ summary_message: '', skip_summary: true }),
                 expectJson: true,
-                headers: { ...erpHeaders, 'Content-Type': 'application/json' }
+                headers: { ...erpHeaders, 'Content-Type': 'application/json', ...(csrf ? { 'X-CSRF-TOKEN': csrf } : {}) }
             });
             if (!res.ok && res.status === 449 && !force) {
                 return { ok: false, needsForce: true, status: 449, error: 'ERP требует подтвердить принудительное завершение' };
