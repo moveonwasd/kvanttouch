@@ -129,13 +129,6 @@ body::after {
   100% { transform: translate3d(4%, -1%, 0) scale(1.05); }
 }
 
-@media (prefers-reduced-motion: reduce) {
-  body::before,
-  body::after {
-    animation: none;
-  }
-}
-
 button, input, textarea, select {
   font-family: inherit;
 }
@@ -157,7 +150,9 @@ textarea:focus-visible {
 .lesson-card.active :focus-visible,
 .lesson-card.escalated :focus-visible,
 .system-notice :focus-visible,
-.ticket-card.urgent :focus-visible {
+.ticket-card.urgent :focus-visible,
+#ticket-edit-btn:focus-visible,
+#absent-edit-btn:focus-visible {
   outline: 2px solid var(--ink-dark);
   outline-offset: 2px;
 }
@@ -262,6 +257,10 @@ textarea:focus-visible {
 }
 .icon-btn:hover {
   background: rgba(246, 233, 255, 0.1);
+}
+#ticket-edit-btn:hover,
+#absent-edit-btn:hover {
+  background: rgba(31, 0, 58, 0.14);
 }
 .icon-btn:active {
   transform: scale(0.96);
@@ -438,6 +437,9 @@ textarea:focus-visible {
   left: 50%;
   transform: translateX(-50%);
   z-index: 9999;
+  max-width: calc(100vw - 32px);
+  text-align: center;
+  pointer-events: none;
   background: var(--surface-active);
   color: var(--ink-dark);
   padding: 10px 20px;
