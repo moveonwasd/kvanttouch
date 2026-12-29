@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         ((квантtouch))
 // @namespace    https://moveonwasd.github.io/kvanttouch/
-// @version      2.9.1
+// @version      2.9.4
 // @description  Мост для синхронизации AlfaCRM, ERP Квантастика, Контур.Толк и Битрикс24 в едином интерфейсе ((квантtouch))
 // @author       Kvantastica
 // @updateURL    https://moveonwasd.github.io/kvanttouch/kvanttouch.user.js
@@ -32,7 +32,7 @@
     'use strict';
 
     const host = window.location.hostname;
-    const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info.script) ? GM_info.script.version : '2.9.1';
+    const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info.script) ? GM_info.script.version : '2.9.4';
     const STORE_KEY = 'kvant_touch_store_v2';
 
     const CRM_BASE = 'https://codeclassonline.s20.online';
@@ -1115,6 +1115,28 @@
                 send('ACTION_RESULT', await crmCancelWithNote(payload.lessonId, payload.note), requestId);
             } else if (type === 'CRM_RETURN') {
                 send('ACTION_RESULT', await crmReturnToPlanned(payload.lessonId, payload.status), requestId);
+            } else if (type === 'CRM_GET_CUSTOMER_DOB') {
+                const cid = String(payload?.customerId || '').trim();
+                if (!/^\d+$/.test(cid)) {
+                    send('ACTION_RESULT', { ok: false, noAccess: true, error: 'Некорректный ID ученика' }, requestId);
+                    return;
+                }
+                const page = await gmRequest({
+                    url: `${CRM_BASE}/teacher/1/customer/view?id=${encodeURIComponent(cid)}`,
+                    expectJson: false,
+                    timeout: 4000
+                });
+                if (!page.ok || !page.text) {
+                    send('ACTION_RESULT', { ok: false, noAccess: true, status: page.status, error: page.error || 'Нет доступа к профилю ученика' }, requestId);
+                    return;
+                }
+                const m = page.text.match(/Дата\s+рождения[\s\S]{0,220}?(\d{2}\.\d{2}\.\d{4})/i)
+                    || page.text.match(/(\d{2}\.\d{2}\.\d{4})[\s\S]{0,80}?(?:г\.?\s*р\.?|лет|год|года)/i);
+                if (m && m[1]) {
+                    send('ACTION_RESULT', { ok: true, dob: m[1] }, requestId);
+                } else {
+                    send('ACTION_RESULT', { ok: false, noAccess: true, error: 'Дата рождения не найдена' }, requestId);
+                }
             } else if (type === 'ERP_START') {
                 send('ACTION_RESULT', await erpStartLesson(payload.scheduleId), requestId);
             } else if (type === 'ERP_FINISH') {
