@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         ((квантtouch))
 // @namespace    https://moveonwasd.github.io/kvanttouch/
-// @version      2.9.4
+// @version      2.9.8
 // @description  Мост для синхронизации AlfaCRM, ERP Квантастика, Контур.Толк и Битрикс24 в едином интерфейсе ((квантtouch))
 // @author       Kvantastica
 // @updateURL    https://moveonwasd.github.io/kvanttouch/kvanttouch.user.js
@@ -32,7 +32,7 @@
     'use strict';
 
     const host = window.location.hostname;
-    const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info.script) ? GM_info.script.version : '2.9.4';
+    const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info.script) ? GM_info.script.version : '2.9.8';
     const STORE_KEY = 'kvant_touch_store_v2';
 
     const CRM_BASE = 'https://codeclassonline.s20.online';
@@ -723,6 +723,14 @@
             }
             if (el.name.endsWith('[custom_videouroka]') && lessonData?.videoUrl) {
                 out.append(el.name, lessonData.videoUrl);
+                return true;
+            }
+            if (el.name.endsWith('[duration]') && Number(lessonData?.durationMin) > 0) {
+                out.append(el.name, String(Number(lessonData.durationMin)));
+                return true;
+            }
+            if (el.name.endsWith('[time_to]') && lessonData?.newEndTime) {
+                out.append(el.name, String(lessonData.newEndTime));
                 return true;
             }
             const attendMatch = el.name.match(/\[details_attends\]\[(\d+)\]/);
