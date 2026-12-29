@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         ((квантtouch))
 // @namespace    https://moveonwasd.github.io/kvanttouch/
-// @version      2.6.10
+// @version      2.7.1
 // @description  Мост для синхронизации AlfaCRM, ERP Квантастика, Контур.Толк и Битрикс24 в едином интерфейсе ((квантtouch))
 // @author       Kvantastica
 // @updateURL    https://moveonwasd.github.io/kvanttouch/kvanttouch.user.js
@@ -31,7 +31,7 @@
     'use strict';
 
     const host = window.location.hostname;
-    const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info.script) ? GM_info.script.version : '2.6.10';
+    const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info.script) ? GM_info.script.version : '2.7.1';
     const STORE_KEY = 'kvant_touch_store_v2';
 
     const CRM_BASE = 'https://codeclassonline.s20.online';
@@ -441,6 +441,10 @@
                 }
                 if (openTimer) clearTimeout(openTimer);
                 if (hardTimer) clearTimeout(hardTimer);
+                try {
+                    const curReq = GM_getValue('kvant_erp_req_v2', null);
+                    if (curReq && curReq.reqId === reqId) GM_deleteValue('kvant_erp_req_v2');
+                } catch (e) {}
                 if (bgTab && typeof bgTab.close === 'function') {
                     try { bgTab.close(); } catch (e) {}
                 }
@@ -456,15 +460,23 @@
 
             GM_setValue('kvant_erp_req_v2', { reqId, action, payload, ts: Date.now() });
 
+            const isMutating = action === 'SAVE_COINS' || action === 'START' || action === 'FINISH' || action === 'DELETE_COIN';
             openTimer = setTimeout(() => {
                 if (settled || typeof GM_openInTab !== 'function') return;
+                // Do not spawn a second tab if an existing ERP tab has already claimed this mutating request
+                if (isMutating) {
+                    try {
+                        const claims = GM_getValue('kvant_erp_claims_v2', {});
+                        if (claims && claims[reqId]) return;
+                    } catch (e) {}
+                }
                 try {
                     const encoded = encodeURIComponent(JSON.stringify({ reqId, action, payload }));
                     bgTab = GM_openInTab(`${ERP_BASE}/admin/teacher-study#kvant_sync=${encoded}`, {
                         active: false, insert: false, setParent: true
                     });
                 } catch (e) {}
-            }, 850);
+            }, isMutating ? 1600 : 850);
 
             hardTimer = setTimeout(() => {
                 if (settled) return;
@@ -736,13 +748,15 @@
 
         // CRITICAL SAFETY: Preserve/refuse empty customer_ids & group_ids so AlfaCRM never wipes students to "(пусто)"
         const allFieldNames = Array.from(form.querySelectorAll('input, select, textarea')).map((el) => el.name || '');
-        const hasCustField = allFieldNames.find((n) => /\[?(customer_ids|client_ids)\]?(\[\])?$/i.test(n));
-        const hasGroupField = allFieldNames.find((n) => /\[?group_ids\]?(\[\])?$/i.test(n));
+        const hasCustField = allFieldNames.find((n) => /\[?(customer_ids|client_ids)\]?\[\]$/i.test(n))
+            || allFieldNames.find((n) => /\[?(customer_ids|client_ids)\]?$/i.test(n));
+        const hasGroupField = allFieldNames.find((n) => /\[?group_ids\]?\[\]$/i.test(n))
+            || allFieldNames.find((n) => /\[?group_ids\]?$/i.test(n));
         const sentCustIds = Array.from(fd.keys()).filter((k) => /\[?(customer_ids|client_ids)\]?(\[\])?$/i.test(k)).flatMap((k) => fd.getAll(k)).filter(Boolean);
         const sentGroupIds = Array.from(fd.keys()).filter((k) => /\[?group_ids\]?(\[\])?$/i.test(k)).flatMap((k) => fd.getAll(k)).filter(Boolean);
         const numericCids = Object.keys(studentMap).filter((cid) => /^\d+$/.test(cid));
 
-        if (hasCustField && sentCustIds.length === 0 && numericCids.length > 0) {
+        if (hasCustField && sentCustIds.length === 0 && sentGroupIds.length === 0 && numericCids.length > 0) {
             // Re-attach known CRM student IDs so AlfaCRM preserves the roster
             numericCids.forEach((cid) => fd.append(hasCustField, cid));
             console.warn('[kvanttouch] crmConductLesson restored missing customer_ids:', hasCustField, numericCids);
@@ -983,6 +997,39 @@
                 send('ACTION_RESULT', await erpListCoins(payload.userId, payload.journalId), requestId);
             } else if (type === 'ERP_DELETE_COIN') {
                 send('ACTION_RESULT', await erpDeleteCoin(payload.coinId, payload.userId), requestId);
+            } else if (type === 'GET_TALK_REC_INFO') {
+                let talkOrigin = 'https://kvantastica.ktalk.ru';
+                try {
+                    const u = new URL(payload?.talkUrl || talkOrigin);
+                    if (u.protocol === 'https:' && u.hostname.endsWith('.ktalk.ru')) talkOrigin = u.origin;
+                } catch (e) {}
+                const recId = String(payload?.recId || '').trim();
+                if (!/^[A-Za-z0-9_-]+$/.test(recId)) {
+                    send('ACTION_RESULT', { ok: false, error: 'Некорректный ID записи' }, requestId);
+                    return;
+                }
+                const recRes = await gmRequest({
+                    url: `${talkOrigin}/api/recordings/${encodeURIComponent(recId)}`,
+                    expectJson: true,
+                    headers: { 'Accept': 'application/json' }
+                });
+                if (recRes.authRequired || recRes.status === 401 || recRes.status === 403) {
+                    send('ACTION_RESULT', { ok: false, authRequired: true, error: 'Не выполнен вход в Контур.Толк' }, requestId);
+                    return;
+                }
+                if (!recRes.ok || !recRes.data) {
+                    send('ACTION_RESULT', { ok: false, error: recRes.error || 'Не удалось получить данные записи' }, requestId);
+                    return;
+                }
+                const title = String(recRes.data.title || '').trim();
+                const status = String(recRes.data.status || '').toLowerCase();
+                send('ACTION_RESULT', {
+                    ok: true,
+                    id: recId,
+                    title,
+                    status,
+                    url: `${talkOrigin}/recordings/${encodeURIComponent(recId)}`
+                }, requestId);
             } else if (type === 'LIST_TALK_RECS') {
                 let talkOrigin = 'https://kvantastica.ktalk.ru';
                 try {
@@ -1198,12 +1245,19 @@
                 send('ACTION_RESULT', await bitrixCall(payload.webhook, payload.method, payload.params), requestId);
             } else if (type === 'OPEN_TALK_REC') {
                 const talkUrl = payload?.url;
-                if (talkUrl && /^https?:\/\//i.test(talkUrl)) {
+                let safeTalkUrl = '';
+                try {
+                    const u = new URL(talkUrl || '');
+                    if (u.protocol === 'https:' && (u.hostname === 'ktalk.ru' || u.hostname.endsWith('.ktalk.ru'))) {
+                        safeTalkUrl = u.href.split('#')[0];
+                    }
+                } catch (e) {}
+                if (safeTalkUrl) {
                     const meta = encodeURIComponent(JSON.stringify({
                         name: payload.recordName || '',
                         autoClose: Boolean(payload.autoClose)
                     }));
-                    GM_openInTab(`${talkUrl}#kvant_rec=${meta}`, { active: true });
+                    GM_openInTab(`${safeTalkUrl}#kvant_rec=${meta}`, { active: true });
                     send('ACTION_RESULT', { ok: true }, requestId);
                 } else {
                     send('ACTION_RESULT', { ok: false, error: 'Не указана корректная ссылка на Контур.Толк' }, requestId);
@@ -1365,6 +1419,51 @@
         }
 
         const workerId = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+        // Atomic same-origin lock + done marker so NO two ERP tabs can EVER double-POST SAVE_COINS / START / FINISH
+        const runWithErpLock = async (req) => {
+            if (!req?.reqId) return;
+            const reqId = req.reqId;
+            const isMutating = req.action === 'SAVE_COINS' || req.action === 'START' || req.action === 'FINISH' || req.action === 'DELETE_COIN';
+            const execOnce = async () => {
+                const doneKey = `kvant_erp_done_${reqId}`;
+                try {
+                    if (isMutating && localStorage.getItem(doneKey)) {
+                        console.warn('[kvanttouch] Skipped duplicate mutating ERP request:', req.action, reqId);
+                        return;
+                    }
+                    if (isMutating) {
+                        localStorage.setItem(doneKey, String(Date.now()));
+                        // Prune old done markers (>5 min)
+                        const now = Date.now();
+                        for (let i = localStorage.length - 1; i >= 0; i--) {
+                            const k = localStorage.key(i);
+                            if (k && k.startsWith('kvant_erp_done_')) {
+                                const ts = Number(localStorage.getItem(k) || 0);
+                                if (!ts || (now - ts) > 300000) localStorage.removeItem(k);
+                            }
+                        }
+                    }
+                } catch (e) {}
+                try {
+                    await handleErpBridge(req);
+                } catch (err) {
+                    if (isMutating) { try { localStorage.removeItem(doneKey); } catch (e) {} }
+                    console.warn('[kvanttouch] handleErpBridge failed:', err);
+                }
+            };
+            if (isMutating && navigator.locks && typeof navigator.locks.request === 'function') {
+                await navigator.locks.request(`kvant_erp_${reqId}`, { ifAvailable: true }, async (lock) => {
+                    if (!lock) {
+                        console.warn('[kvanttouch] Lock held by another ERP tab, skipping duplicate:', req.action, reqId);
+                        return;
+                    }
+                    await execOnce();
+                });
+            } else {
+                await execOnce();
+            }
+        };
+
         // Single auto-pruned claims map (5-min TTL) instead of leaking kvant_erp_claim_* keys forever
         const claimReq = (reqId) => {
             const now = Date.now();
@@ -1394,9 +1493,9 @@
                         console.warn('[kvanttouch] Rejected unverified #kvant_sync= request');
                         return;
                     }
-                    GM_setValue('kvant_erp_req_v2', null);
                     if (claimReq(pending.reqId)) {
-                        await handleErpBridge(pending);
+                        GM_setValue('kvant_erp_req_v2', null);
+                        await runWithErpLock(pending);
                     }
                 } catch (e) {
                     console.warn('[kvanttouch] Invalid #kvant_sync= payload', e);
@@ -1410,7 +1509,7 @@
                 if ((Date.now() - (newVal.ts || 0)) > 15000) return;
                 if (claimReq(newVal.reqId)) {
                     GM_setValue('kvant_erp_req_v2', null);
-                    handleErpBridge(newVal);
+                    runWithErpLock(newVal).catch((e) => console.warn('[kvanttouch] ERP bridge listener error:', e));
                 }
             });
         }
