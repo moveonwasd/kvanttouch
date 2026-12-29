@@ -1,5 +1,5 @@
 /* ============================================================================
-   ((квантtouch)) v2.9.5 — Core Controller
+   ((квантtouch)) v2.9.6 — Core Controller
    ============================================================================ */
 
 (() => {
@@ -2977,11 +2977,14 @@
         <div class="chat-time">${esc(m.time)}</div>
       </div>
     `).join('');
+    const b24ChatUrl = post.dialogId
+      ? `https://b24-giokjj.bitrix24.ru/online/?IM_DIALOG=${encodeURIComponent(post.dialogId)}${post.messageId ? `&IM_MESSAGE=${encodeURIComponent(post.messageId)}` : ''}`
+      : 'https://b24-giokjj.bitrix24.ru/online/';
     return `
       <div class="modal-header">
         ${icon('chat', 'action')}
         <h2 class="modal-title">Отсутствующие${l ? ` — ${esc(l.entityName)}` : ''}</h2>
-        <button class="pill-btn ghost" type="button" style="margin-left:auto;" onclick="openExternal('https://b24-giokjj.bitrix24.ru/', 'tab')">${icon('external')}<span>Открыть в Б24</span></button>
+        <button class="pill-btn ghost" type="button" style="margin-left:auto;" onclick="openExternal('${esc(b24ChatUrl)}', 'tab')">${icon('external')}<span>Открыть в Б24</span></button>
       </div>
       <div class="chat-thread">${msgs}</div>
       <div class="chat-reply-row">
@@ -3027,11 +3030,15 @@
     `).join('');
     const dateLabel = t.date ? `${formatRelativeDay(t.date)}${getDayDiffFromToday(t.date) >= 0 && getDayDiffFromToday(t.date) <= 2 ? ` (${formatDayMonth(t.date)})` : ''}` : '';
 
+    const b24ChatUrl = t.b24DialogId
+      ? `https://b24-giokjj.bitrix24.ru/online/?IM_DIALOG=${encodeURIComponent(t.b24DialogId)}${t.b24MessageId ? `&IM_MESSAGE=${encodeURIComponent(t.b24MessageId)}` : ''}`
+      : 'https://b24-giokjj.bitrix24.ru/online/';
+
     return `
       <div class="modal-header">
         ${icon('ticket', 'action')}
         <h2 class="modal-title">Обращение</h2>
-        <button class="pill-btn ghost" type="button" style="margin-left:auto;" onclick="openExternal('https://b24-giokjj.bitrix24.ru/', 'tab')">${icon('external')}<span>Открыть в Б24</span></button>
+        <button class="pill-btn ghost" type="button" style="margin-left:auto;" onclick="openExternal('${esc(b24ChatUrl)}', 'tab')">${icon('external')}<span>Открыть в Б24</span></button>
       </div>
       <div class="ticket-card ${t.level === 'urgent' ? 'urgent' : 'normal'}" style="cursor:default;flex-wrap:wrap;gap:8px;">
         <span class="ticket-text">${icon(t.level === 'urgent' ? 'hex-alert' : 'tri-alert')}<span>${esc(t.title)}</span></span>
