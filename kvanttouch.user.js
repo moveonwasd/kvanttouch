@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         ((квантtouch))
 // @namespace    https://moveonwasd.github.io/kvanttouch/
-// @version      2.7.5
+// @version      2.8.0
 // @description  Мост для синхронизации AlfaCRM, ERP Квантастика, Контур.Толк и Битрикс24 в едином интерфейсе ((квантtouch))
 // @author       Kvantastica
 // @updateURL    https://moveonwasd.github.io/kvanttouch/kvanttouch.user.js
@@ -31,7 +31,7 @@
     'use strict';
 
     const host = window.location.hostname;
-    const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info.script) ? GM_info.script.version : '2.7.5';
+    const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info.script) ? GM_info.script.version : '2.8.0';
     const STORE_KEY = 'kvant_touch_store_v2';
 
     const CRM_BASE = 'https://codeclassonline.s20.online';
@@ -426,8 +426,12 @@
     // -------------------------------------------------------------------------
     // Same-origin ERP Tab Bridge Fallback
     // -------------------------------------------------------------------------
+    // Serialized queue so overlapping ERP tab-bridge calls NEVER overwrite kvant_erp_req_v3
+    let erpBridgeQueue = Promise.resolve();
+    let erpGmAuthBypassUntil = 0;
+
     function callErpTabBridge(action, payload) {
-        return new Promise((resolve) => {
+        const runOne = () => new Promise((resolve) => {
             const reqId = `erp-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
             let settled = false;
             let bgTab = null;
@@ -476,7 +480,7 @@
                         active: false, insert: false, setParent: true
                     });
                 } catch (e) {}
-            }, isMutating ? 1600 : 850);
+            }, isMutating ? 900 : 600);
 
             hardTimer = setTimeout(() => {
                 if (settled) return;
@@ -485,6 +489,9 @@
                 resolve(null);
             }, 18000);
         });
+        const next = erpBridgeQueue.then(runOne, runOne);
+        erpBridgeQueue = next.catch(() => {});
+        return next;
     }
 
     async function fetchAllErpPages(baseUrl, stopFn) {
@@ -862,10 +869,17 @@
     }
 
     async function erpApiWithFallback(action, payload, xhrFn) {
-        const res = await xhrFn();
-        if (!res.ok && res.authRequired) {
+        if (Date.now() < erpGmAuthBypassUntil) {
             const bridge = await callErpTabBridge(action, payload);
             if (bridge) return bridge;
+        }
+        const res = await xhrFn();
+        if (!res.ok && res.authRequired) {
+            erpGmAuthBypassUntil = Date.now() + 5 * 60 * 1000;
+            const bridge = await callErpTabBridge(action, payload);
+            if (bridge) return bridge;
+        } else if (res.ok) {
+            erpGmAuthBypassUntil = 0;
         }
         return res;
     }
@@ -1427,13 +1441,10 @@
                 if (!isNumId(payload?.userId) || !isNumId(payload?.journalId)) {
                     result = { ok: false, error: 'Некорректные userId/journalId' };
                 } else {
-                    const beforeGet = await sameOriginFetch(`/api/admin/coin/list/user/${encodeURIComponent(payload.userId)}/journal/${encodeURIComponent(payload.journalId)}`);
-                    const postRes = await sameOriginFetch('/api/admin/coin/add-form', {
+                    result = await sameOriginFetch('/api/admin/coin/add-form', {
                         method: 'POST',
                         body: JSON.stringify({ form: payload.form, user_id: payload.userId, journal_id: payload.journalId })
                     });
-                    const afterGet = await sameOriginFetch(`/api/admin/coin/list/user/${encodeURIComponent(payload.userId)}/journal/${encodeURIComponent(payload.journalId)}`);
-                    result = { ...postRes, _debug: { beforeWin: beforeGet?.data?.result?.winMyQuiz, beforeHw3: beforeGet?.data?.result?.homeWork3, sent: payload.form, afterWin: afterGet?.data?.result?.winMyQuiz, afterHw3: afterGet?.data?.result?.homeWork3 } };
                 }
             } else if (action === 'LIST_COINS') {
                 result = (isNumId(payload?.userId) && isNumId(payload?.journalId))
