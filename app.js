@@ -1,11 +1,11 @@
 /* ============================================================================
-   ((квантtouch)) v2.6.10 — Core Controller
+   ((квантtouch)) v2.7.1 — Core Controller
    ============================================================================ */
 
 (() => {
   'use strict';
 
-  const REQUIRED_SCRIPT_VERSION = '2.6.10';
+  const REQUIRED_SCRIPT_VERSION = '2.7.1';
   const B24_CHAT_SUPPORT = 'chat2915753'; // Поддержка: педагоги и админы
   const B24_CHAT_ZERO = 'chat2916055';    // Поддержка: новые клиенты + нулевые уроки
   const isZeroLessonText = (s) => /нулев|(?<![\p{L}\p{N}])0\s*(?:-?[йы]|урок)|урок\s*0(?![\p{L}\p{N}])/iu.test(String(s || ''));
@@ -317,7 +317,7 @@
     return `
       <div class="expanded-footer-comment">
         <label class="field-label" for="rec-picker-select">Ссылка на запись</label>
-        <select id="rec-picker-select" class="reason-select rec-native-select" onpointerdown="onTalkRecSelectOpen('${esc(l.id)}')" onfocus="onTalkRecSelectOpen('${esc(l.id)}')" onchange="onTalkRecSelectChange('${esc(l.id)}', this.value)">${optsHtml}</select>
+        <select id="rec-picker-select" class="reason-select rec-native-select" onpointerdown="onTalkRecSelectOpen('${esc(l.id)}')" onfocus="onTalkRecSelectOpen('${esc(l.id)}')" onblur="onTalkRecSelectBlur('${esc(l.id)}')" onchange="onTalkRecSelectChange('${esc(l.id)}', this.value)">${optsHtml}</select>
       </div>
     `;
   }
@@ -352,7 +352,8 @@
     el.textContent = msg;
     el.style.display = 'block';
     clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => { el.style.display = 'none'; }, 3000);
+    const ms = String(msg || '').length > 60 ? 5000 : 3200;
+    toastTimer = setTimeout(() => { el.style.display = 'none'; }, ms);
   }
 
   const PH_ICON_MAP = {
@@ -1451,12 +1452,12 @@
       if (lastPayload.crm?.authRequired) {
         items.push(noticeRow('Не выполнен вход в <strong>AlfaCRM</strong>.', noticeBtn('Войти в AlfaCRM', 'https://codeclassonline.s20.online/teacher/1/calendar/index', true)));
       } else if (lastPayload.crm && !lastPayload.crm.ok) {
-        items.push(noticeRow(`<strong>AlfaCRM</strong> недоступна (${esc(lastPayload.crm.error || 'ошибка сети')}). Расхождения скрыты.`, noticeBtn('Повторить', 'fetchToday()')));
+        items.push(noticeRow(`<strong>AlfaCRM</strong> недоступна (${esc(lastPayload.crm.error || 'ошибка сети')}).`, noticeBtn('Повторить', 'fetchToday()')));
       }
       if (lastPayload.erpStudy?.authRequired || lastPayload.erpArchive?.authRequired) {
-        items.push(noticeRow('Не выполнен вход в <strong>ERP</strong>. Расхождения скрыты.', noticeBtn('Войти в ERP', 'https://erp.kvantastica.ru/admin/teacher-study', true)));
+        items.push(noticeRow('Не выполнен вход в <strong>ERP</strong>.', noticeBtn('Войти в ERP', 'https://erp.kvantastica.ru/admin/teacher-study', true)));
       } else if (lastPayload.erpStudy && !lastPayload.erpStudy.ok && lastPayload.erpArchive && !lastPayload.erpArchive.ok) {
-        items.push(noticeRow(`<strong>ERP</strong> недоступна (${esc(lastPayload.erpStudy.error || 'ошибка сети')}). Расхождения скрыты.`, noticeBtn('Повторить', 'fetchToday()')));
+        items.push(noticeRow(`<strong>ERP</strong> недоступна (${esc(lastPayload.erpStudy.error || 'ошибка сети')}).`, noticeBtn('Повторить', 'fetchToday()')));
       } else if ((lastPayload.erpStudy && !lastPayload.erpStudy.ok) || (lastPayload.erpArchive && !lastPayload.erpArchive.ok)) {
         const err = (!lastPayload.erpStudy?.ok ? lastPayload.erpStudy?.error : lastPayload.erpArchive?.error) || 'ошибка сети';
         const part = !lastPayload.erpStudy?.ok ? 'расписание ERP' : 'архив ERP';
@@ -1517,6 +1518,8 @@
     if (lastPayload?.crm?.authRequired || lastPayload?.erpStudy?.authRequired || lastPayload?.erpArchive?.authRequired) {
       return 'auth';
     }
+    if (lastPayload?.crm && !lastPayload.crm.ok) return 'outage';
+    if (lastPayload?.erpStudy && !lastPayload.erpStudy.ok && lastPayload?.erpArchive && !lastPayload.erpArchive.ok) return 'outage';
     return null;
   }
 
@@ -1812,13 +1815,8 @@
         ${icon('quiz', 'action')}
         <h2 class="modal-title">${esc(title)}</h2>
       </div>
-      <div style="font-size:15px;line-height:1.5;opacity:.92;margin-bottom:18px;white-space:pre-line;">${esc(bodyText)}</div>
-      <div style="display:flex;justify-content:flex-end;">
-        <button class="pill-btn white" type="button" data-dialog-close>Понятно</button>
-      </div>
-    `, (layer) => {
-      layer.querySelector('[data-dialog-close]')?.addEventListener('click', popModal);
-    });
+      <div style="font-size:15px;line-height:1.5;opacity:.92;white-space:pre-line;">${esc(bodyText)}</div>
+    `);
   }
 
   function openConfirmModal({ title, text, confirmLabel = 'Подтвердить', cancelLabel = 'Отмена', onConfirm, onCancel }) {
@@ -1887,7 +1885,7 @@
         recPickerState.seq++;
         stopRecPickerPoll();
         rerenderExpandedLesson(recPickerState.lessonId);
-        setTimeout(() => document.getElementById('rec-picker-trigger')?.focus(), 20);
+        setTimeout(() => document.getElementById('rec-picker-select')?.focus(), 20);
         return;
       }
       popModal();
@@ -1908,7 +1906,7 @@
     const d = getDraft(lesson.id);
     if (!d.students[st.cid]) {
       d.students[st.cid] = {
-        present: Boolean(st.connectedInErp),
+        present: false,
         presentTouched: false,
         reasonId: st.paused ? '6' : '2',
         studentNote: '',
@@ -2110,6 +2108,36 @@
     }
   }
 
+  const recHydrateInFlight = new Set();
+  const recHydrateFailed = new Map(); // url -> timestamp (2-min negative cache)
+
+  async function hydrateTalkRecLabel(lessonId, rawUrl) {
+    if (!bridgeConnected || !rawUrl) return;
+    const m = String(rawUrl).match(/https?:\/\/[^/]*ktalk\.ru\/(?:content\/artifacts\/)?recordings\/([A-Za-z0-9_-]+)/i);
+    if (!m) return;
+    const recId = m[1];
+    const cleanUrl = rawUrl.trim();
+    if (recPickerState.labels[cleanUrl] || recHydrateInFlight.has(cleanUrl)) return;
+    const failedAt = recHydrateFailed.get(cleanUrl) || 0;
+    if (failedAt && (Date.now() - failedAt) < 120000) return;
+    recHydrateInFlight.add(cleanUrl);
+    try {
+      const res = await callBridge('GET_TALK_REC_INFO', { talkUrl: cleanUrl, recId }, 10000);
+      if (res?.ok && res.title) {
+        recPickerState.labels[cleanUrl] = res.title;
+        if (res.url) recPickerState.labels[res.url] = res.title;
+        const stillOpen = modalStack.some((x) => x.id === `lesson-${lessonId}`);
+        if (stillOpen && recPickerState.lessonId === lessonId && !recPickerState.manual) {
+          updateRecPickerDom(lessonId, true);
+        }
+      } else {
+        recHydrateFailed.set(cleanUrl, Date.now());
+      }
+    } finally {
+      recHydrateInFlight.delete(cleanUrl);
+    }
+  }
+
   function openLessonModal(lessonId) {
     const l = lessons.find((x) => x.id === lessonId);
     if (!l) return;
@@ -2131,6 +2159,8 @@
     resetRecPicker(l.id);
     pushModal(`lesson-${l.id}`, 'wide', buildExpandedLessonHtml(l));
     syncLessonLiveOnOpen(l.id);
+    const curRecUrl = (getDraft(l.id).videoUrl !== undefined ? getDraft(l.id).videoUrl : (l.crm?.videoUrl || '')).trim();
+    if (curRecUrl) hydrateTalkRecLabel(l.id, curRecUrl);
   }
 
   function buildExpandedLessonHtml(l) {
@@ -2390,13 +2420,13 @@
         const active = Boolean(f[it.key]);
         const rawVal = Number(s.constCoins?.[it.key] || 0);
         const dupTag = rawVal !== 0 && rawVal !== it.value ? ` (${rawVal})` : '';
-        return `<div class="kk-item"><span>${esc(it.label)}</span><button class="kk-toggle ${active ? 'active' : ''}" type="button" aria-pressed="${active}" title="${dupTag ? `В ERP сейчас начислено ${rawVal} КК — снятие обнулит полностью` : ''}" onclick="toggleKkField('${esc(l.id)}','${esc(st.cid)}','${it.key}')">${it.value} КК${dupTag}</button></div>`;
+        return `<div class="kk-item"><span>${esc(it.label)}</span><button class="kk-toggle ${active ? 'active' : ''}" type="button" aria-pressed="${active}" aria-label="${esc(it.label)}: ${it.value} КК${dupTag}" title="${dupTag ? `В ERP сейчас начислено ${rawVal} КК — снятие обнулит полностью` : ''}" onclick="toggleKkField('${esc(l.id)}','${esc(st.cid)}','${it.key}')">${it.value} КК${dupTag}</button></div>`;
       }
       const deltaVal = Number(f[it.key] || 0);
       const existing = it.mapsTo ? 0 : Number(s.constCoins[it.key] || 0);
       const displayed = existing + deltaVal;
       const pillStyle = displayed > 0 ? 'background:var(--surface-active);color:var(--ink-dark);font-weight:700;' : '';
-      return `<div class="kk-item"><span>${esc(it.label)}</span><div class="kk-control"><button class="kk-round" type="button" ${displayed <= 0 ? 'disabled' : ''} onclick="stepKkCounter('${esc(l.id)}','${esc(st.cid)}','${it.key}',-1)" aria-label="Уменьшить">${icon('minus')}</button><span class="kk-value kk-num" style="${pillStyle}">${displayed}</span><button class="kk-round" type="button" onclick="stepKkCounter('${esc(l.id)}','${esc(st.cid)}','${it.key}',1)" aria-label="Увеличить">${icon('plus')}</button></div></div>`;
+      return `<div class="kk-item"><span>${esc(it.label)}</span><div class="kk-control"><button class="kk-round" type="button" ${displayed <= 0 ? 'disabled' : ''} onclick="stepKkCounter('${esc(l.id)}','${esc(st.cid)}','${it.key}',-1)" aria-label="Уменьшить: ${esc(it.label)}">${icon('minus')}</button><span class="kk-value kk-num" style="${pillStyle}">${displayed}</span><button class="kk-round" type="button" onclick="stepKkCounter('${esc(l.id)}','${esc(st.cid)}','${it.key}',1)" aria-label="Увеличить: ${esc(it.label)}">${icon('plus')}</button></div></div>`;
     };
 
     return `
@@ -2413,7 +2443,7 @@
               const on = Boolean(f[k]);
               const rawVal = Number(s.constCoins?.[k] || 0);
               const dupTag = rawVal !== 0 && rawVal !== v ? ` (${rawVal})` : '';
-              return `<button class="kk-toggle ${on ? 'active' : ''}" type="button" aria-pressed="${on}" title="${dupTag ? `В ERP сейчас начислено ${rawVal} КК — снятие обнулит полностью` : ''}" onclick="toggleKkField('${esc(l.id)}','${esc(st.cid)}','${k}')">${v} КК${dupTag}</button>`;
+              return `<button class="kk-toggle ${on ? 'active' : ''}" type="button" aria-pressed="${on}" aria-label="Домашнее задание: ${v} КК${dupTag}" title="${dupTag ? `В ERP сейчас начислено ${rawVal} КК — снятие обнулит полностью` : ''}" onclick="toggleKkField('${esc(l.id)}','${esc(st.cid)}','${k}')">${v} КК${dupTag}</button>`;
             }).join('')}
           </div>
         </div>
@@ -3314,6 +3344,13 @@
       recPickerState.openedAt = Date.now();
       loadRecPickerList(lessonId, false);
     },
+    onTalkRecSelectBlur: (lessonId) => {
+      if (recPickerState.lessonId === lessonId && recPickerState.open) {
+        recPickerState.open = false;
+        recPickerState.seq++;
+        stopRecPickerPoll();
+      }
+    },
     onTalkRecSelectChange: (lessonId, val) => {
       if (val === '__manual__') {
         window.switchTalkRecToManual(lessonId);
@@ -3376,8 +3413,10 @@
     },
     selectTalkRecording: async (lessonId, recId) => {
       const rec = recPickerState.items.find((r) => r.id === recId);
-      if (!rec) { showToast('Список записей обновился — выберите запись ещё раз'); return; }
+      if (!rec) { showToast('Список записей обновился — выберите запись ещё раз'); updateRecPickerDom(lessonId, true); return; }
       if (isTalkRecStillRecording(rec.status)) {
+        // Reset <select> immediately back to "Выбрать…" / previously saved recording
+        updateRecPickerDom(lessonId, true);
         openInfoModal(
           'Запись ещё идёт',
           'Эта запись сейчас идёт в Контур.Толке — сначала остановите её там.\n\nЕсли вы уже остановили запись, подождите несколько секунд и попробуйте выбрать её ещё раз.'
@@ -3395,12 +3434,11 @@
         touchDraft(lessonId).videoUrl = rec.url;
         persistStore(document.getElementById('lesson-save-ind'));
         rerenderExpandedLesson(lessonId);
-        showToast('Проверяем доступ к записи…');
         const res = await callBridge('ENABLE_TALK_REC_ACCESS', { talkUrl: store.settings.talkUrl, recId: rec.id }, 15000);
-        if (res?.ok) {
-          showToast(res.accessUpdated ? 'Ссылка выбрана, доступ открыт для всех по ссылке' : 'Ссылка выбрана и вставлена');
-        } else {
-          showToast(res?.error ? `Ссылка вставлена, но: ${res.error}` : 'Ссылка вставлена — проверьте доступ к записи в Контур.Толке вручную');
+        if (res?.ok && res.accessUpdated) {
+          showToast('Доступ к записи открыт для всех по ссылке');
+        } else if (!res?.ok) {
+          showToast(res?.error ? `Ссылка вставлена, но: ${res.error}` : 'Проверьте доступ к записи в Контур.Толке вручную');
         }
       } finally {
         pendingActions.delete(`rec-sel-${lessonId}`);
@@ -3449,7 +3487,9 @@
         return;
       }
       touchDraft(lessonId);
-      getStudentDraft(l, st).present = checked;
+      const sd = getStudentDraft(l, st);
+      sd.present = checked;
+      sd.presentTouched = true;
       persistStore();
       rerenderExpandedLesson(lessonId);
     },
@@ -4084,7 +4124,7 @@
     openB24HelpModal: () => {
       openInfoModal(
         'Где взять вебхук Битрикс24',
-        'Битрикс24 → Разработчикам → Другое → Входящий вебхук. Выдай права log, sonet_group и im (для чатов поддержки), затем вставь ссылку в поле настроек.'
+        'Битрикс24 → Разработчикам → Другое → Входящий вебхук. Выдайте права log, sonet_group и im (для чатов поддержки), затем вставьте ссылку в поле настроек.'
       );
     },
     updateSetting: (k, v) => {
