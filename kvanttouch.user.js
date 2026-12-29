@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         ((квантtouch))
 // @namespace    https://moveonwasd.github.io/kvanttouch/
-// @version      2.7.1
+// @version      2.7.2
 // @description  Мост для синхронизации AlfaCRM, ERP Квантастика, Контур.Толк и Битрикс24 в едином интерфейсе ((квантtouch))
 // @author       Kvantastica
 // @updateURL    https://moveonwasd.github.io/kvanttouch/kvanttouch.user.js
@@ -31,7 +31,7 @@
     'use strict';
 
     const host = window.location.hostname;
-    const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info.script) ? GM_info.script.version : '2.7.1';
+    const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info.script) ? GM_info.script.version : '2.7.2';
     const STORE_KEY = 'kvant_touch_store_v2';
 
     const CRM_BASE = 'https://codeclassonline.s20.online';
@@ -918,7 +918,20 @@
         }));
     }
 
-    async function erpSaveCoins(userId, journalId, formObj) {
+    const handledSaveReqs = new Map(); // reqId -> ts (in-process dedupe)
+
+    async function erpSaveCoins(userId, journalId, formObj, reqId) {
+        const now = Date.now();
+        for (const [k, ts] of handledSaveReqs) {
+            if (now - ts > 15000) handledSaveReqs.delete(k);
+        }
+        const dedupeKey = reqId ? `req:${reqId}` : `sig:${userId}:${journalId}:${JSON.stringify(formObj)}`;
+        if (handledSaveReqs.has(dedupeKey)) {
+            console.warn('[kvanttouch] BLOCKED duplicate erpSaveCoins:', dedupeKey);
+            return { ok: true, skippedDuplicate: true };
+        }
+        handledSaveReqs.set(dedupeKey, now);
+        console.log('[kvanttouch] erpSaveCoins EXEC:', { userId, journalId, reqId, formObj, scriptVer: SCRIPT_VERSION });
         return erpApiWithFallback('SAVE_COINS', { userId, journalId, form: formObj }, () => gmRequest({
             method: 'POST',
             url: `${ERP_BASE}/api/admin/coin/add-form`,
@@ -956,6 +969,13 @@
     // ROLE 1: DASHBOARD (GitHub Pages)
     // -------------------------------------------------------------------------
     if (host === 'moveonwasd.github.io' && window.location.pathname.startsWith('/kvanttouch/')) {
+        const pageWinGuard = typeof unsafeWindow !== 'undefined' ? unsafeWindow : window;
+        if (pageWinGuard.__kvantTouchBridgeMounted) {
+            console.warn('[kvanttouch] Duplicate userscript instance detected on dashboard (v' + SCRIPT_VERSION + ') — ignoring duplicate listener! Please delete the extra copy in Tampermonkey.');
+            return;
+        }
+        pageWinGuard.__kvantTouchBridgeMounted = SCRIPT_VERSION;
+
         const send = (type, payload, requestId) => {
             window.postMessage({ source: 'KVANT_BRIDGE', type, payload, requestId, version: SCRIPT_VERSION }, window.location.origin);
         };
@@ -992,7 +1012,7 @@
             } else if (type === 'ERP_FINISH') {
                 send('ACTION_RESULT', await erpFinishLesson(payload.scheduleId, payload.lessonCommunicationsEnabled, payload.force), requestId);
             } else if (type === 'ERP_SAVE_COINS') {
-                send('ACTION_RESULT', await erpSaveCoins(payload.userId, payload.journalId, payload.form), requestId);
+                send('ACTION_RESULT', await erpSaveCoins(payload.userId, payload.journalId, payload.form, requestId), requestId);
             } else if (type === 'ERP_LIST_COINS') {
                 send('ACTION_RESULT', await erpListCoins(payload.userId, payload.journalId), requestId);
             } else if (type === 'ERP_DELETE_COIN') {
