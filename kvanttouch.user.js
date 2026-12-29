@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         ((квантtouch))
 // @namespace    https://moveonwasd.github.io/kvanttouch/
-// @version      2.8.3
+// @version      2.8.4
 // @description  Мост для синхронизации AlfaCRM, ERP Квантастика, Контур.Толк и Битрикс24 в едином интерфейсе ((квантtouch))
 // @author       Kvantastica
 // @updateURL    https://moveonwasd.github.io/kvanttouch/kvanttouch.user.js
@@ -32,7 +32,7 @@
     'use strict';
 
     const host = window.location.hostname;
-    const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info.script) ? GM_info.script.version : '2.8.3';
+    const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info.script) ? GM_info.script.version : '2.8.4';
     const STORE_KEY = 'kvant_touch_store_v2';
 
     const CRM_BASE = 'https://codeclassonline.s20.online';
@@ -917,19 +917,25 @@
     }
 
     async function erpListCoins(userId, journalId) {
-        return erpApiWithFallback('LIST_COINS', { userId, journalId }, () => gmRequest({
-            url: `${ERP_BASE}/api/admin/coin/list/user/${userId}/journal/${journalId}`,
-            expectJson: true,
-            headers: erpHeaders
-        }));
+        return erpApiWithFallback('LIST_COINS', { userId, journalId }, async () => {
+            const csrf = await getErpCsrfToken(false);
+            return gmRequest({
+                url: `${ERP_BASE}/api/admin/coin/list/user/${userId}/journal/${journalId}`,
+                expectJson: true,
+                headers: { ...erpHeaders, ...(csrf ? { 'X-CSRF-TOKEN': csrf } : {}) }
+            });
+        });
     }
 
     async function erpDeleteCoin(coinId, userId) {
-        return erpApiWithFallback('DELETE_COIN', { coinId, userId }, () => gmRequest({
-            url: `${ERP_BASE}/api/admin/coin/delete/${coinId}/${userId}`,
-            expectJson: true,
-            headers: erpHeaders
-        }));
+        return erpApiWithFallback('DELETE_COIN', { coinId, userId }, async () => {
+            const csrf = await getErpCsrfToken(false);
+            return gmRequest({
+                url: `${ERP_BASE}/api/admin/coin/delete/${coinId}/${userId}`,
+                expectJson: true,
+                headers: { ...erpHeaders, ...(csrf ? { 'X-CSRF-TOKEN': csrf } : {}) }
+            });
+        });
     }
 
     const handledSaveReqs = new Map(); // reqId -> ts (in-process dedupe)
