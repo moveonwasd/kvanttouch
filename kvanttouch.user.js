@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         ((квантtouch))
 // @namespace    https://moveonwasd.github.io/kvanttouch/
-// @version      2.7.2
+// @version      2.7.3
 // @description  Мост для синхронизации AlfaCRM, ERP Квантастика, Контур.Толк и Битрикс24 в едином интерфейсе ((квантtouch))
 // @author       Kvantastica
 // @updateURL    https://moveonwasd.github.io/kvanttouch/kvanttouch.user.js
@@ -31,7 +31,7 @@
     'use strict';
 
     const host = window.location.hostname;
-    const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info.script) ? GM_info.script.version : '2.7.2';
+    const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info.script) ? GM_info.script.version : '2.7.3';
     const STORE_KEY = 'kvant_touch_store_v2';
 
     const CRM_BASE = 'https://codeclassonline.s20.online';
@@ -932,13 +932,19 @@
         }
         handledSaveReqs.set(dedupeKey, now);
         console.log('[kvanttouch] erpSaveCoins EXEC:', { userId, journalId, reqId, formObj, scriptVer: SCRIPT_VERSION });
-        return erpApiWithFallback('SAVE_COINS', { userId, journalId, form: formObj }, () => gmRequest({
-            method: 'POST',
-            url: `${ERP_BASE}/api/admin/coin/add-form`,
-            data: JSON.stringify({ form: formObj, user_id: userId, journal_id: journalId }),
-            expectJson: true,
-            headers: { ...erpHeaders, 'Content-Type': 'application/json' }
-        }));
+        const gmRes = await erpApiWithFallback('SAVE_COINS', { userId, journalId, form: formObj }, async () => {
+            const r = await gmRequest({
+                method: 'POST',
+                url: `${ERP_BASE}/api/admin/coin/add-form`,
+                data: JSON.stringify({ form: formObj, user_id: userId, journal_id: journalId }),
+                expectJson: true,
+                headers: { ...erpHeaders, 'Content-Type': 'application/json' }
+            });
+            console.log('[kvanttouch] erpSaveCoins gmRequest result:', { ok: r.ok, status: r.status, authRequired: r.authRequired, error: r.error, data: r.data });
+            return r;
+        });
+        console.log('[kvanttouch] erpSaveCoins FINAL result:', { ok: gmRes?.ok, status: gmRes?.status, data: gmRes?.data });
+        return gmRes;
     }
 
     async function bitrixCall(webhookBase, method, params) {
