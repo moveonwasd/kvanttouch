@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         ((квантtouch))
 // @namespace    https://moveonwasd.github.io/kvanttouch/
-// @version      2.8.4
+// @version      2.8.5
 // @description  Мост для синхронизации AlfaCRM, ERP Квантастика, Контур.Толк и Битрикс24 в едином интерфейсе ((квантtouch))
 // @author       Kvantastica
 // @updateURL    https://moveonwasd.github.io/kvanttouch/kvanttouch.user.js
@@ -32,7 +32,7 @@
     'use strict';
 
     const host = window.location.hostname;
-    const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info.script) ? GM_info.script.version : '2.8.4';
+    const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info.script) ? GM_info.script.version : '2.8.5';
     const STORE_KEY = 'kvant_touch_store_v2';
 
     const CRM_BASE = 'https://codeclassonline.s20.online';
@@ -497,8 +497,8 @@
         return next;
     }
 
-    async function fetchAllErpPages(baseUrl, stopFn) {
-        let res = await gmRequest({ url: `${baseUrl}?page=1`, expectJson: true, validate: isErpValid, headers: erpHeaders });
+    async function fetchAllErpPages(baseUrl, stopFn, hdrs = erpHeaders) {
+        let res = await gmRequest({ url: `${baseUrl}?page=1`, expectJson: true, validate: isErpValid, headers: hdrs });
         if (!res.ok) return res;
         let page = 1;
         let stoppedEarly = false;
@@ -512,7 +512,7 @@
                 nextUrl = u.href;
             } catch (e) { break; }
             page++;
-            const nextRes = await gmRequest({ url: nextUrl, expectJson: true, validate: isErpValid, headers: erpHeaders });
+            const nextRes = await gmRequest({ url: nextUrl, expectJson: true, validate: isErpValid, headers: hdrs });
             if (!nextRes.ok) {
                 return { ok: true, partial: true, error: `Ошибка загрузки стр. ${page} ERP`, data: res.data };
             }
@@ -532,6 +532,9 @@
         endDate.setDate(endDate.getDate() + Math.max(1, Number(horizonDays) || 1));
         const rangeEnd = formatIsoDate(endDate);
 
+        const csrf = await getErpCsrfToken(false);
+        const erpListHdrs = { ...erpHeaders, ...(csrf ? { 'X-CSRF-TOKEN': csrf } : {}) };
+
         let [crm, erpStudy, erpArchive] = await Promise.all([
             gmRequest({
                 url: `${CRM_BASE}/teacher/1/calendar/fetch?start=${today}&end=${rangeEnd}&page=1`,
@@ -539,8 +542,8 @@
                 validate: isCrmValid,
                 headers: crmHeaders
             }),
-            fetchAllErpPages(`${ERP_BASE}/api/admin/teacher/study`, (last) => (last.date_start || '').slice(0, 10) > rangeEnd),
-            fetchAllErpPages(`${ERP_BASE}/api/admin/teacher/study/archive`, (last) => (last.date_start || '').slice(0, 10) < today)
+            fetchAllErpPages(`${ERP_BASE}/api/admin/teacher/study`, (last) => (last.date_start || '').slice(0, 10) > rangeEnd, erpListHdrs),
+            fetchAllErpPages(`${ERP_BASE}/api/admin/teacher/study/archive`, (last) => (last.date_start || '').slice(0, 10) < today, erpListHdrs)
         ]);
 
         if ((!erpStudy.ok && erpStudy.authRequired) || (!erpArchive.ok && erpArchive.authRequired)) {
