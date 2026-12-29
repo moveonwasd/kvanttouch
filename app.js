@@ -1,5 +1,5 @@
 /* ============================================================================
-   ((квантtouch)) v2.9.4 — Core Controller
+   ((квантtouch)) v2.9.5 — Core Controller
    ============================================================================ */
 
 (() => {
@@ -3721,14 +3721,13 @@
           needDob.forEach((st) => missingDobNames.push(st.name));
         }
         const aiLines = absentStudents.map((st) => {
+          const hasNoPatronymic = String(st.name || '').trim().split(/\s+/).filter(Boolean).length < 3;
           const dob = dobMap.get(st.cid);
-          return dob ? `${st.name} (д.р. ${dob})` : st.name;
+          if (dob) return `${st.name} (д.р. ${dob})`;
+          if (hasNoPatronymic) return `${st.name} (к д.р. нет доступа)`;
+          return st.name;
         });
-        text = aiLines.join('\n');
-      }
-
-      if (!isZero && missingDobNames.length) {
-        showToast(`Нет отчества и не удалось получить дату рождения из AlfaCRM: ${missingDobNames.join(', ')}`);
+        text = [l.entityName, ...aiLines].filter(Boolean).join('\n');
       }
 
       const doSend = async (finalText) => {
