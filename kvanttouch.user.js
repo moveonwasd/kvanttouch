@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         ((квантtouch))
 // @namespace    https://moveonwasd.github.io/kvanttouch/
-// @version      2.7.4
+// @version      2.7.5
 // @description  Мост для синхронизации AlfaCRM, ERP Квантастика, Контур.Толк и Битрикс24 в едином интерфейсе ((квантtouch))
 // @author       Kvantastica
 // @updateURL    https://moveonwasd.github.io/kvanttouch/kvanttouch.user.js
@@ -31,7 +31,7 @@
     'use strict';
 
     const host = window.location.hostname;
-    const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info.script) ? GM_info.script.version : '2.7.4';
+    const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info.script) ? GM_info.script.version : '2.7.5';
     const STORE_KEY = 'kvant_touch_store_v2';
 
     const CRM_BASE = 'https://codeclassonline.s20.online';
@@ -442,23 +442,23 @@
                 if (openTimer) clearTimeout(openTimer);
                 if (hardTimer) clearTimeout(hardTimer);
                 try {
-                    const curReq = GM_getValue('kvant_erp_req_v2', null);
-                    if (curReq && curReq.reqId === reqId) GM_deleteValue('kvant_erp_req_v2');
+                    const curReq = GM_getValue('kvant_erp_req_v3', null);
+                    if (curReq && curReq.reqId === reqId) GM_deleteValue('kvant_erp_req_v3');
                 } catch (e) {}
                 if (bgTab && typeof bgTab.close === 'function') {
                     try { bgTab.close(); } catch (e) {}
                 }
             };
 
-            listenerId = GM_addValueChangeListener('kvant_erp_res_v2', (name, oldVal, newVal) => {
+            listenerId = GM_addValueChangeListener('kvant_erp_res_v3', (name, oldVal, newVal) => {
                 if (settled || !newVal || newVal.reqId !== reqId) return;
                 settled = true;
                 cleanup();
-                try { GM_setValue('kvant_erp_res_v2', null); } catch (e) {}
+                try { GM_setValue('kvant_erp_res_v3', null); } catch (e) {}
                 resolve(newVal.result);
             });
 
-            GM_setValue('kvant_erp_req_v2', { reqId, action, payload, ts: Date.now() });
+            GM_setValue('kvant_erp_req_v3', { reqId, action, payload, ts: Date.now() });
 
             const isMutating = action === 'SAVE_COINS' || action === 'START' || action === 'FINISH' || action === 'DELETE_COIN';
             openTimer = setTimeout(() => {
@@ -466,7 +466,7 @@
                 // Do not spawn a second tab if an existing ERP tab has already claimed this mutating request
                 if (isMutating) {
                     try {
-                        const claims = GM_getValue('kvant_erp_claims_v2', {});
+                        const claims = GM_getValue('kvant_erp_claims_v3', {});
                         if (claims && claims[reqId]) return;
                     } catch (e) {}
                 }
@@ -1369,7 +1369,7 @@
         async function handleErpBridge(req) {
             if (!req || !req.reqId) return;
             if (window.location.pathname.includes('/login')) {
-                GM_setValue('kvant_erp_res_v2', { reqId: req.reqId, result: { ok: false, authRequired: true, erpStudy: { ok: false, authRequired: true }, erpArchive: { ok: false, authRequired: true } } });
+                GM_setValue('kvant_erp_res_v3', { reqId: req.reqId, result: { ok: false, authRequired: true, erpStudy: { ok: false, authRequired: true }, erpArchive: { ok: false, authRequired: true } } });
                 return;
             }
             const { action, payload } = req;
@@ -1444,7 +1444,7 @@
                     ? await sameOriginFetch(`/api/admin/coin/delete/${encodeURIComponent(payload.coinId)}/${encodeURIComponent(payload.userId)}`)
                     : { ok: false, error: 'Некорректные coinId/userId' };
             }
-            GM_setValue('kvant_erp_res_v2', { reqId: req.reqId, result });
+            GM_setValue('kvant_erp_res_v3', { reqId: req.reqId, result });
         }
 
         const workerId = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
@@ -1496,15 +1496,15 @@
         // Single auto-pruned claims map (5-min TTL) instead of leaking kvant_erp_claim_* keys forever
         const claimReq = (reqId) => {
             const now = Date.now();
-            const raw = GM_getValue('kvant_erp_claims_v2', {});
+            const raw = GM_getValue('kvant_erp_claims_v3', {});
             const claims = (raw && typeof raw === 'object' && !Array.isArray(raw)) ? raw : {};
             for (const k of Object.keys(claims)) {
                 if (!claims[k] || (now - (claims[k].ts || 0)) > 300000) delete claims[k];
             }
             if (claims[reqId]) return false;
             claims[reqId] = { w: workerId, ts: now };
-            GM_setValue('kvant_erp_claims_v2', claims);
-            const after = GM_getValue('kvant_erp_claims_v2', {});
+            GM_setValue('kvant_erp_claims_v3', claims);
+            const after = GM_getValue('kvant_erp_claims_v3', {});
             return after?.[reqId]?.w === workerId;
         };
 
@@ -1515,7 +1515,7 @@
             (async () => {
                 try {
                     const req = JSON.parse(decodeURIComponent(rawHash));
-                    const pending = GM_getValue('kvant_erp_req_v2', null);
+                    const pending = GM_getValue('kvant_erp_req_v3', null);
                     // CSRF guard: ONLY execute requests freshly originated by our dashboard
                     const valid = pending && pending.reqId === req.reqId && pending.action === req.action && (Date.now() - (pending.ts || 0)) < 15000;
                     if (!valid) {
@@ -1523,7 +1523,7 @@
                         return;
                     }
                     if (claimReq(pending.reqId)) {
-                        GM_setValue('kvant_erp_req_v2', null);
+                        GM_setValue('kvant_erp_req_v3', null);
                         await runWithErpLock(pending);
                     }
                 } catch (e) {
@@ -1533,11 +1533,11 @@
                 }
             })();
         } else {
-            GM_addValueChangeListener('kvant_erp_req_v2', (name, oldVal, newVal, remote) => {
+            GM_addValueChangeListener('kvant_erp_req_v3', (name, oldVal, newVal, remote) => {
                 if (!remote || !newVal?.reqId) return;
                 if ((Date.now() - (newVal.ts || 0)) > 15000) return;
                 if (claimReq(newVal.reqId)) {
-                    GM_setValue('kvant_erp_req_v2', null);
+                    GM_setValue('kvant_erp_req_v3', null);
                     runWithErpLock(newVal).catch((e) => console.warn('[kvanttouch] ERP bridge listener error:', e));
                 }
             });
