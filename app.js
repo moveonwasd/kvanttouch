@@ -1,5 +1,5 @@
 /* ============================================================================
-   ((квантtouch)) v2.9.1 — Core Controller
+   ((квантtouch)) v2.9.2 — Core Controller
    ============================================================================ */
 
 (() => {
@@ -1736,10 +1736,17 @@
       return;
     }
     const [removed] = modalStack.splice(idx, 1);
-    if (removed.id.startsWith('kk-')) kkModalState = null;
+    let pendingKkSnapshot = null;
+    if (removed.id.startsWith('kk-') && kkModalState && removed.id === `kk-${kkModalState.cid}`) {
+      if (!kkModalState.loading && !kkModalState.error && hasKkPayloadChanges(kkModalState)) {
+        pendingKkSnapshot = { ...kkModalState, form: { ...kkModalState.form }, constCoins: { ...kkModalState.constCoins }, constOther: Number(kkModalState.constOther || 0) };
+      }
+      kkModalState = null;
+    }
     if (removed.id.startsWith('lesson-')) resetRecPicker();
     removed.layer.remove();
     syncModalInert();
+    if (pendingKkSnapshot) saveKkSnapshotToErp(pendingKkSnapshot);
   }
 
   function popModal() {
@@ -1750,7 +1757,7 @@
         kkModalState = null;
         top.layer.remove();
         syncModalInert();
-        if (top.prevFocus && typeof top.prevFocus.focus === 'function') {
+        if (top.prevFocus && top.prevFocus.isConnected && typeof top.prevFocus.focus === 'function') {
           try { top.prevFocus.focus(); } catch (e) {}
         }
         saveKkSnapshotToErp(snapshot);
@@ -1760,13 +1767,13 @@
       if (top.id.startsWith('lesson-')) resetRecPicker();
       top.layer.remove();
       syncModalInert();
-      if (top.prevFocus && typeof top.prevFocus.focus === 'function') {
+      if (top.prevFocus && top.prevFocus.isConnected && typeof top.prevFocus.focus === 'function') {
         try { top.prevFocus.focus(); } catch (e) {}
       }
     }
   }
 
-  const pendingKkPromises = new Map(); // cid -> Promise
+  const pendingKkPromises = new Map(); // `${lessonId}:${cid}` -> Promise
 
   async function saveKkSnapshotToErp(snapshot) {
     if (!snapshot) return;
@@ -1774,14 +1781,17 @@
     const l = lessons.find((x) => x.id === lessonId);
     const st = l?.students.find((s) => s.cid === cid);
     if (!l || !st) return;
-    if (pendingActions.has(`kk-${cid}`)) {
-      showToast('Предыдущее сохранение кодкоинов ещё выполняется — попробуйте через пару секунд');
-      return;
-    }
     if (!hasKkPayloadChanges(snapshot)) return;
     if (!st.erpUserId || !st.erpJournalId) {
       showToast('Нет привязки ученика к ERP');
       return;
+    }
+    const kkKey = `${lessonId}:${cid}`;
+    // If a save is already running for this student+lesson, queue behind it instead of dropping edits
+    const prevSave = pendingKkPromises.get(kkKey);
+    if (prevSave) {
+      showToast('Сохранение кодкоинов поставлено в очередь…');
+      try { await prevSave; } catch (e) {}
     }
     const payloadForm = buildErpCoinPayload(snapshot);
     const delta = calcKkModalDelta(snapshot);
@@ -1798,7 +1808,7 @@
     }
     rerenderExpandedLesson(lessonId);
 
-    pendingActions.add(`kk-${cid}`);
+    pendingActions.add(`kk-${kkKey}`);
     const savePromise = (async () => {
       try {
         console.log('[kvanttouch] saveKkToErp before:', snapshot.constCoins, 'sending:', payloadForm);
@@ -1828,11 +1838,11 @@
         rerenderExpandedLesson(lessonId);
         showToast(`Не удалось сохранить в ERP: ${res?.error || 'ошибка'}`);
       } finally {
-        pendingActions.delete(`kk-${cid}`);
-        if (pendingKkPromises.get(cid) === savePromise) pendingKkPromises.delete(cid);
+        pendingActions.delete(`kk-${kkKey}`);
+        if (pendingKkPromises.get(kkKey) === savePromise) pendingKkPromises.delete(kkKey);
       }
     })();
-    pendingKkPromises.set(cid, savePromise);
+    pendingKkPromises.set(kkKey, savePromise);
     await savePromise;
   }
 
@@ -1905,8 +1915,23 @@
     const idx = modalStack.findIndex((m) => m.id === id);
     if (idx >= 0) {
       const top = modalStack[idx];
-      fn(top.layer.querySelector('.modal-panel'));
+      const panel = top.layer.querySelector('.modal-panel');
+      const active = document.activeElement;
+      const focusKey = (active && panel?.contains(active))
+        ? { id: active.id || '', aria: active.getAttribute('aria-label') || '', tag: active.tagName }
+        : null;
+      fn(panel);
       top.layer.querySelectorAll('.lesson-logo-svg').forEach(renderBlockySvg);
+      if (focusKey && panel) {
+        let next = null;
+        if (focusKey.id) next = panel.querySelector(`#${CSS.escape(focusKey.id)}`);
+        if (!next && focusKey.aria) {
+          next = Array.from(panel.querySelectorAll(focusKey.tag)).find((el) => el.getAttribute('aria-label') === focusKey.aria && !el.disabled);
+        }
+        if (next && typeof next.focus === 'function') {
+          try { next.focus({ preventScroll: true }); } catch (e) {}
+        }
+      }
     }
   }
 
@@ -2378,8 +2403,8 @@
     kkModalState = { lessonId, cid, loading: true, error: null, constCoins: {}, form: {} };
     refreshTopModal(`kk-${cid}`, (p) => { p.innerHTML = buildKkHtml(l, st); });
 
-    // Always wait for any in-flight save for this student so we NEVER read stale constCoins
-    const inflightSave = pendingKkPromises.get(cid);
+    // Always wait for any in-flight save for this student+lesson so we NEVER read stale constCoins
+    const inflightSave = pendingKkPromises.get(`${lessonId}:${cid}`);
     if (inflightSave) {
       try { await inflightSave; } catch (e) {}
       if (!kkModalState || kkModalState.lessonId !== lessonId || kkModalState.cid !== cid) return;
@@ -2422,7 +2447,7 @@
   }
 
   function buildKkHtml(l, st) {
-    const s = (kkModalState && kkModalState.cid === st.cid) ? kkModalState : null;
+    const s = (kkModalState && kkModalState.lessonId === l.id && kkModalState.cid === st.cid) ? kkModalState : null;
     const baseLessonCoins = Number(st.coinsLesson) || 0;
     if (!s || s.loading) {
       return `
@@ -2474,7 +2499,10 @@
 
     return `
       <div class="modal-header" style="flex-direction:column;align-items:flex-start;gap:4px;margin-bottom:8px;">
-        <h2 class="modal-title">${esc(st.name)}</h2>
+        <div style="display:flex;align-items:center;gap:10px;width:100%;">
+          <h2 class="modal-title">${esc(st.name)}</h2>
+          <span class="modal-subtitle-note" role="status" aria-live="polite" style="margin-left:auto;">Автосохранение при закрытии</span>
+        </div>
         <span class="kk-total-pill" style="margin-left:0;">${totalLine}</span>
       </div>
       <div class="kk-list">
@@ -2510,7 +2538,7 @@
       <div class="modal-header">
         ${icon('comment', 'action')}
         <h2 class="modal-title">Комментарий о ${esc(st.name)}</h2>
-        <span id="note-save-ind" class="modal-subtitle-note">Сохранено</span>
+        <span id="note-save-ind" class="modal-subtitle-note" role="status" aria-live="polite">Сохранено</span>
       </div>
       <textarea class="kv-textarea" placeholder="Укажите здесь причину отсутствия, если выбрали «Другое» или прочие пометки об этом(-й) ученике(-це)." oninput="updateStudentNote('${esc(lessonId)}','${esc(cid)}',this.value)">${esc(sd.studentNote || '')}</textarea>
     `);
@@ -2571,11 +2599,11 @@
         <h2 class="modal-title">Ваши обращения</h2>
       </div>
       <div class="filters-row">
-        <select class="reason-select" onchange="setTicketFilter('status', this.value)">
+        <select class="reason-select" aria-label="Фильтр по статусу" onchange="setTicketFilter('status', this.value)">
           <option value="open" ${ticketFilters.status === 'open' ? 'selected' : ''}>нерешённые</option>
           <option value="resolved" ${ticketFilters.status === 'resolved' ? 'selected' : ''}>решённые</option>
         </select>
-        <select class="reason-select" onchange="setTicketFilter('urgency', this.value)">
+        <select class="reason-select" aria-label="Фильтр по срочности" onchange="setTicketFilter('urgency', this.value)">
           <option value="all" ${ticketFilters.urgency === 'all' ? 'selected' : ''}>любая срочность</option>
           <option value="normal" ${ticketFilters.urgency === 'normal' ? 'selected' : ''}>несрочные</option>
           <option value="urgent" ${ticketFilters.urgency === 'urgent' ? 'selected' : ''}>срочные</option>
@@ -3072,7 +3100,7 @@
           <div class="link-card-title">${lnk.icon ? icon(lnk.icon) : ''}<span>${esc(lnk.title)}</span></div>
           <div class="link-card-url">${esc(lnk.url)}</div>
         </div>
-        ${lnk.builtin ? '' : `<button class="icon-btn" title="Редактировать" aria-label="Редактировать" onclick="event.stopPropagation();openEditLinkModal('${esc(lnk.id)}')">${icon('pencil', 'action')}</button>`}
+        ${lnk.builtin ? '' : `<button class="icon-btn" type="button" title="Редактировать" aria-label="Редактировать" data-edit-link="${esc(lnk.id)}">${icon('pencil', 'action')}</button>`}
       </div>
     `).join('');
     return `
@@ -3094,7 +3122,7 @@
       <div class="modal-header">
         ${icon('pencil', 'action')}
         <h2 class="modal-title">${existing ? 'Редактирование ссылки' : 'Новая ссылка'}</h2>
-        <span id="link-save-ind" class="modal-subtitle-note">Сохранено</span>
+        <span id="link-save-ind" class="modal-subtitle-note" role="status" aria-live="polite">Сохранено</span>
       </div>
       <div style="display:flex;flex-direction:column;gap:12px;margin-bottom:20px;">
         <input class="kv-input pill" aria-label="Название ссылки" value="${esc(titleVal)}" placeholder="Название" oninput="updateCustomLink('${esc(draftId)}','title',this.value)">
@@ -3239,7 +3267,7 @@
       if (!v) return;
       flushPersistStore();
       modalStack.slice().forEach((m) => {
-        if (m.id.startsWith('lesson-') || m.id.startsWith('kk-') || m.id.startsWith('note-') || m.id.startsWith('absent-post-') || m.id === 'new-ticket') {
+        if (m.id.startsWith('kk-') || m.id.startsWith('lesson-') || m.id.startsWith('note-') || m.id.startsWith('absent-post-') || m.id === 'new-ticket') {
           closeModalById(m.id);
         }
       });
@@ -3294,7 +3322,7 @@
       if (!l || !st || !kkModalState || kkModalState.lessonId !== lessonId || kkModalState.cid !== cid) return;
       const existing = key === 'otherTask' ? Number(kkModalState.constOther || 0) : Number(kkModalState.constCoins?.[key] || 0);
       const cur = Number(kkModalState.form[key] || 0);
-      const minDelta = -existing;
+      const minDelta = existing > 0 ? -existing : 0;
       kkModalState.form[key] = Math.max(minDelta, cur + delta);
       refreshTopModal(`kk-${cid}`, (p) => { p.innerHTML = buildKkHtml(l, st); });
     },
@@ -4499,6 +4527,12 @@
           group: noLessonsBtn.dataset.group || '',
           student: noLessonsBtn.dataset.student || ''
         });
+        return;
+      }
+      const editLinkBtn = e.target.closest?.('[data-edit-link]');
+      if (editLinkBtn) {
+        e.stopPropagation();
+        openEditLinkModal(editLinkBtn.dataset.editLink || '');
         return;
       }
       const extCard = e.target.closest?.('[data-open-external]');
