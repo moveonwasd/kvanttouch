@@ -1,5 +1,5 @@
 /* ============================================================================
-   ((квантtouch)) v2.9.9 — Core Controller
+   ((квантtouch)) v2.9.10 — Core Controller
    ============================================================================ */
 
 (() => {
@@ -2300,7 +2300,11 @@
               ${icon('comment', 'action')}
             </button>
             <input type="checkbox" class="kv-check" ${sd.present ? 'checked' : ''} onchange="toggleStudentPresent('${esc(l.id)}','${esc(st.cid)}',this.checked)" aria-label="Присутствие ${esc(st.name)}">
-          ` : `<div></div><div></div><div></div>`}
+          ` : `
+            <div class="reason-select" style="visibility:hidden;pointer-events:none;" aria-hidden="true"></div>
+            <div class="note-btn" style="visibility:hidden;pointer-events:none;" aria-hidden="true">${icon('comment', 'action')}</div>
+            <div class="kv-check" style="visibility:hidden;pointer-events:none;" aria-hidden="true"></div>
+          `}
         </div>
       `;
     }).join('');
