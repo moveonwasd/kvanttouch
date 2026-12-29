@@ -1,11 +1,11 @@
 /* ============================================================================
-   ((квантtouch)) v2.9.0 — Core Controller
+   ((квантtouch)) v2.9.1 — Core Controller
    ============================================================================ */
 
 (() => {
   'use strict';
 
-  const REQUIRED_SCRIPT_VERSION = '2.8.5';
+  const REQUIRED_SCRIPT_VERSION = '2.9.1';
   const B24_CHAT_SUPPORT = 'chat2915753'; // Поддержка: педагоги и админы
   const B24_CHAT_ZERO = 'chat2916055';    // Поддержка: новые клиенты + нулевые уроки
   const isZeroLessonText = (s) => /нулев|(?<![\p{L}\p{N}])0\s*(?:-?[йы]|урок)|урок\s*0(?![\p{L}\p{N}])/iu.test(String(s || ''));
@@ -494,6 +494,10 @@
       if (FORBIDDEN_KEYS.has(k)) continue;
       if (isPlainObject(extra[k]) && Object.prototype.hasOwnProperty.call(base, k) && isPlainObject(base[k])) {
         out[k] = mergeDeep(base[k], extra[k]);
+      } else if (Object.prototype.hasOwnProperty.call(base, k) && isPlainObject(base[k]) && !isPlainObject(extra[k])) {
+        out[k] = { ...base[k] };
+      } else if (Object.prototype.hasOwnProperty.call(base, k) && Array.isArray(base[k]) && !Array.isArray(extra[k])) {
+        out[k] = [...base[k]];
       } else {
         out[k] = extra[k];
       }
@@ -1843,7 +1847,9 @@
   }
 
   function openConfirmModal({ title, text, confirmLabel = 'Подтвердить', cancelLabel = 'Отмена', onConfirm, onCancel }) {
-    pushModal(`confirm-${Date.now()}`, 'compact', `
+    const modalId = `confirm-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
+    let settled = false;
+    pushModal(modalId, 'compact', `
       <div class="modal-header">
         ${icon('tri-alert', 'action')}
         <h2 class="modal-title">${esc(title)}</h2>
@@ -1855,11 +1861,15 @@
       </div>
     `, (layer) => {
       layer.querySelector('[data-dialog-cancel]')?.addEventListener('click', () => {
-        popModal();
+        if (settled) return;
+        settled = true;
+        closeModalById(modalId);
         if (onCancel) onCancel();
       });
       layer.querySelector('[data-dialog-ok]')?.addEventListener('click', () => {
-        popModal();
+        if (settled) return;
+        settled = true;
+        closeModalById(modalId);
         if (onConfirm) onConfirm();
       });
     });
@@ -2631,19 +2641,28 @@
       const byWarn = openTickets.find((t) => t.sourceWarningId && t.sourceWarningId === sourceWarningId);
       if (byWarn) return byWarn;
     }
-    if (type && group && date) {
+    if (type && group) {
       const gLow = String(group).trim().toLowerCase();
       const sLow = String(student || '').trim().toLowerCase();
       const needsStudent = Boolean(ISSUE_TYPES[type]?.needsStudent);
+      const gEsc = gLow.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const gRe = new RegExp(`(^|[\\s(\\[,;—–\\-])${gEsc}($|[\\s)\\],;—–\\-])`, 'i');
       const byKey = openTickets.find((t) => {
-        if (t.type !== type || (t.date || '') !== date) return false;
+        if (t.type !== type) return false;
+        if (date && t.date && t.date !== date) return false;
         const tg = String(t.group || '').trim().toLowerCase();
         const titleLow = String(t.title || '').toLowerCase();
-        const groupMatch = tg ? tg === gLow : Boolean(gLow && titleLow.includes(gLow));
+        const groupMatch = tg ? tg === gLow : gRe.test(titleLow);
         if (!groupMatch) return false;
-        if (needsStudent && sLow) {
+        if (needsStudent) {
           const ts = String(t.student || '').trim().toLowerCase();
-          return ts ? ts === sLow : titleLow.includes(sLow);
+          if (sLow) return ts ? ts === sLow : titleLow.includes(sLow);
+          return !ts;
+        }
+        if (type === 'roster_mismatch' && sLow) {
+          const ts = String(t.student || '').trim().toLowerCase();
+          if (ts) return ts === sLow;
+          return titleLow.includes(sLow);
         }
         return true;
       });
@@ -2664,6 +2683,7 @@
       date: l?.date || selectedDate
     });
     if (existing) {
+      showToast('Открыто существующее обращение');
       openTicketChat(existing.id);
       return;
     }
@@ -2690,7 +2710,7 @@
       date: l.date,
       onlyInErp,
       onlyInCrm,
-      sourceWarningId: `roster_mismatch:${l.crm?.crmId || l.erp?.scheduleId || l.id}:`
+      sourceWarningId: `roster_mismatch:${l.crm?.crmId || l.erp?.scheduleId || l.id}:${st.name}`
     });
   }
 
@@ -2995,27 +3015,27 @@
       <div class="modal-header">
         ${icon('settings', 'action')}
         <h2 class="modal-title">Настройки</h2>
-        <span id="settings-save-ind" class="modal-subtitle-note">Сохранено</span>
+        <span id="settings-save-ind" class="modal-subtitle-note" role="status" aria-live="polite">Сохранено</span>
       </div>
       <div class="settings-group">
         <div>
-          <label class="field-label">Ссылка на вашу конференцию в Контур.Толк</label>
-          <input class="kv-input pill" value="${esc(s.talkUrl)}" placeholder="https://kvantastica.ktalk.ru/..." oninput="updateSetting('talkUrl', this.value)">
+          <label class="field-label" for="set-talk-url">Ссылка на вашу конференцию в Контур.Толк</label>
+          <input id="set-talk-url" class="kv-input pill" value="${esc(s.talkUrl)}" placeholder="https://kvantastica.ktalk.ru/..." oninput="updateSetting('talkUrl', this.value)">
         </div>
         <div>
-          <label class="field-label">Хук для отправки сообщений в Битрикс24 <button class="help-circle" type="button" style="width:20px;height:20px;font-size:12px;" onclick="openB24HelpModal()">?</button></label>
-          <input class="kv-input pill" value="${esc(s.b24Webhook)}" placeholder="https://b24-giokjj.bitrix24.ru/rest/..." oninput="updateSetting('b24Webhook', this.value)">
+          <label class="field-label" for="set-b24-hook">Хук для отправки сообщений в Битрикс24 <button class="help-circle" type="button" aria-label="Где взять вебхук Битрикс24" title="Где взять вебхук Битрикс24" style="width:20px;height:20px;font-size:12px;" onclick="openB24HelpModal()">?</button></label>
+          <input id="set-b24-hook" class="kv-input pill" value="${esc(s.b24Webhook)}" placeholder="https://b24-giokjj.bitrix24.ru/rest/..." oninput="updateSetting('b24Webhook', this.value)">
         </div>
         <div class="setting-inline">
-          <span>Открывать презентацию</span>
-          <select class="reason-select" onchange="updateSetting('openPresIn', this.value)">
+          <label for="set-open-pres">Открывать презентацию</label>
+          <select id="set-open-pres" class="reason-select" onchange="updateSetting('openPresIn', this.value)">
             <option value="window" ${s.openPresIn === 'window' ? 'selected' : ''}>в новом окне</option>
             <option value="tab" ${s.openPresIn === 'tab' ? 'selected' : ''}>в новой вкладке</option>
           </select>
         </div>
         <div class="setting-inline">
-          <span>Открывать материалы</span>
-          <select class="reason-select" onchange="updateSetting('openMaterialsIn', this.value)">
+          <label for="set-open-mats">Открывать материалы</label>
+          <select id="set-open-mats" class="reason-select" onchange="updateSetting('openMaterialsIn', this.value)">
             <option value="tab" ${s.openMaterialsIn === 'tab' ? 'selected' : ''}>в новой вкладке</option>
             <option value="window" ${s.openMaterialsIn === 'window' ? 'selected' : ''}>в новом окне</option>
           </select>
@@ -3025,8 +3045,8 @@
           <span>Автоматически закрывать ссылки Контур.Толк в браузере после открытия приложения</span>
         </label>
         <div class="setting-inline">
-          <span>Открывать сохранённые ссылки</span>
-          <select class="reason-select" onchange="updateSetting('openLinksIn', this.value)">
+          <label for="set-open-links">Открывать сохранённые ссылки</label>
+          <select id="set-open-links" class="reason-select" onchange="updateSetting('openLinksIn', this.value)">
             <option value="tab" ${s.openLinksIn === 'tab' ? 'selected' : ''}>в новой вкладке</option>
             <option value="window" ${s.openLinksIn === 'window' ? 'selected' : ''}>в новом окне</option>
           </select>
@@ -3183,6 +3203,7 @@
 
   window.addEventListener('message', (event) => {
     if (event.origin !== window.location.origin) return;
+    if (event.source !== window) return;
     if (!event.data || event.data.source !== 'KVANT_BRIDGE') return;
     const msg = event.data;
 
@@ -3191,7 +3212,7 @@
       if (!installedVersion || compareSemver(incomingVer, installedVersion) > 0) {
         installedVersion = incomingVer;
       }
-      if (msg.payload?.store) {
+      if (msg.payload?.store && !bridgeConnected) {
         store = mergeDeep(defaultStore(), msg.payload.store);
         if (pruneStaleCache(false)) persistStore();
       }
@@ -3217,12 +3238,13 @@
     onDateChange: (v) => {
       if (!v) return;
       flushPersistStore();
-      kkModalState = null;
       modalStack.slice().forEach((m) => {
-        if (m.id.startsWith('lesson-') || m.id.startsWith('kk-') || m.id.startsWith('note-') || m.id.startsWith('absent-post-')) {
+        if (m.id.startsWith('lesson-') || m.id.startsWith('kk-') || m.id.startsWith('note-') || m.id.startsWith('absent-post-') || m.id === 'new-ticket') {
           closeModalById(m.id);
         }
       });
+      activeTicketDraft = null;
+      kkModalState = null;
       selectedDate = v;
       fetchToday();
     },
@@ -3429,11 +3451,15 @@
       loadRecPickerList(lessonId, false);
     },
     onTalkRecSelectBlur: (lessonId) => {
-      if (recPickerState.lessonId === lessonId && recPickerState.open) {
-        recPickerState.open = false;
-        recPickerState.seq++;
-        stopRecPickerPoll();
-      }
+      setTimeout(() => {
+        const activeEl = document.activeElement;
+        if (activeEl && activeEl.id === 'rec-picker-select') return;
+        if (recPickerState.lessonId === lessonId && recPickerState.open) {
+          recPickerState.open = false;
+          recPickerState.seq++;
+          stopRecPickerPoll();
+        }
+      }, 250);
     },
     onTalkRecSelectChange: (lessonId, val) => {
       if (val === '__manual__') {
@@ -3858,7 +3884,7 @@
           });
           // Conduct in CRM FIRST so ERP is never closed while CRM stays planned
           const topicToSend = draft.topicOverride || (l.title !== 'Неизвестно' ? l.title : '');
-          const videoToSend = (draft.videoUrl || l.crm?.videoUrl || '').trim();
+          const videoToSend = String(draft.videoUrl ?? l.crm?.videoUrl ?? '').trim();
           const crmRes = await callBridge('CRM_CONDUCT', {
             lessonId: l.crm.crmId,
             data: { note: draft.note, topic: topicToSend, videoUrl: videoToSend, students: studentsMap }
@@ -3873,7 +3899,7 @@
               lessonCommunicationsEnabled: Boolean(l.erp.detail?.lessonCommunicationsEnabled)
             });
             if (erpRes?.needsForce) {
-              popModal();
+              closeModalById(`lesson-${lessonId}`);
               fetchToday();
               openConfirmModal({
                 title: 'Принудительное закрытие ERP',
@@ -3901,13 +3927,13 @@
             }
             if (!erpRes?.ok) {
               showToast(`В CRM проведено, но ERP не закрылась: ${erpRes?.error || 'ошибка'}`);
-              popModal();
+              closeModalById(`lesson-${lessonId}`);
               fetchToday();
               return;
             }
           }
           showToast(willCloseErp ? 'Урок проведён в CRM и закрыт в ERP' : 'Урок проведён');
-          popModal();
+          closeModalById(`lesson-${lessonId}`);
           fetchToday();
         } finally {
           pendingActions.delete(`conduct-${lessonId}`);
@@ -3937,6 +3963,7 @@
         confirmLabel: 'Закрыть в ERP',
         cancelLabel: 'Отмена',
         onConfirm: async () => {
+          if (pendingActions.has(`erpclose-${lessonId}`)) return;
           pendingActions.add(`erpclose-${lessonId}`);
           try {
             const res = await callBridge('ERP_FINISH', {
@@ -4000,6 +4027,7 @@
       refreshTopModal('tickets', (p) => { p.innerHTML = buildTicketsHtml(); });
     },
     changeTicketDraftType: (type) => {
+      if (!activeTicketDraft) return;
       activeTicketDraft.type = type;
       if (!activeTicketDraft.textManual) {
         activeTicketDraft.text = generateTicketText(type, activeTicketDraft.group, activeTicketDraft.student, activeTicketDraft.extra || {});
@@ -4067,18 +4095,35 @@
       const meta = ISSUE_TYPES[d.type] || ISSUE_TYPES.other;
       const title = `${meta.label}${d.student ? ` у ${d.student}` : ''}${d.group ? ` для ${d.group}` : ''}`;
       const origLesson = d.extra?.lesson || null;
-      const isZero = isZeroLessonText(d.group) || isZeroLessonText(msgText) || isZeroLessonText(origLesson?.title) || isZeroLessonText(origLesson?.erp?.lessonTitle);
+      const isZero = isZeroLessonText(d.group) || isZeroLessonText(origLesson?.title) || isZeroLessonText(origLesson?.erp?.lessonTitle) || isZeroLessonText(origLesson?.crm?.title) || isZeroLessonText(origLesson?.crm?.topic);
       const dialogId = isZero ? B24_CHAT_ZERO : B24_CHAT_SUPPORT;
       const nowStr = new Date().toLocaleString('ru-RU', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
       let b24MessageId = null;
+
+      if (d.sourceWarningId || (d.type && d.group)) {
+        const dup = findExistingOpenTicket({
+          sourceWarningId: d.sourceWarningId || null,
+          type: d.type,
+          group: d.group,
+          student: d.student,
+          date: d.date || selectedDate
+        });
+        if (dup) {
+          closeModalById('new-ticket');
+          showToast('Открыто существующее обращение');
+          openTicketChat(dup.id);
+          return;
+        }
+      }
 
       pendingActions.add('new-ticket');
       const submitBtn = document.getElementById('ticket-submit-btn');
       if (submitBtn) submitBtn.disabled = true;
       try {
         if (!store.settings.b24Webhook) {
-          try { await navigator.clipboard.writeText(msgText); } catch (e) {}
-          showToast('Не отправлено — вебхук Б24 не указан. Текст скопирован в буфер');
+          let copied = false;
+          try { await navigator.clipboard.writeText(msgText); copied = true; } catch (e) {}
+          showToast(copied ? 'Не отправлено — вебхук Б24 не указан. Текст скопирован в буфер' : 'Не отправлено — вебхук Б24 не указан');
           return;
         }
         const res = await callBridge('B24_CALL', {
@@ -4087,8 +4132,9 @@
           params: { DIALOG_ID: dialogId, MESSAGE: msgText }
         });
         if (!res?.ok) {
-          try { await navigator.clipboard.writeText(msgText); } catch (e) {}
-          showToast(`Не удалось отправить в Б24 (${res?.error || 'ошибка'}) — текст скопирован в буфер`);
+          let copied = false;
+          try { await navigator.clipboard.writeText(msgText); copied = true; } catch (e) {}
+          showToast(`Не удалось отправить в Б24 (${res?.error || 'ошибка'})${copied ? ' — текст скопирован в буфер' : ''}`);
           return;
         }
         b24MessageId = res.data?.result || null;
@@ -4130,9 +4176,16 @@
       if (!post || !text || pendingActions.has(`abs-reply-${lessonId}`)) return;
       pendingActions.add(`abs-reply-${lessonId}`);
       try {
-        if (!store.settings.b24Webhook || !post.dialogId) {
-          try { await navigator.clipboard.writeText(text); } catch (e) {}
-          showToast('Не отправлено — вебхук Б24 не указан. Текст скопирован в буфер');
+        if (!store.settings.b24Webhook) {
+          let copied = false;
+          try { await navigator.clipboard.writeText(text); copied = true; } catch (e) {}
+          showToast(copied ? 'Не отправлено — вебхук Б24 не указан. Текст скопирован в буфер' : 'Не отправлено — вебхук Б24 не указан');
+          return;
+        }
+        if (!post.dialogId) {
+          let copied = false;
+          try { await navigator.clipboard.writeText(text); copied = true; } catch (e) {}
+          showToast(copied ? 'Не отправлено — у поста нет чата Б24. Текст скопирован в буфер' : 'Не отправлено — у поста нет чата Б24');
           return;
         }
         const res = await callBridge('B24_CALL', {
@@ -4141,7 +4194,9 @@
           params: { DIALOG_ID: post.dialogId, MESSAGE: text, ...(post.messageId ? { REPLY_ID: post.messageId } : {}) }
         });
         if (!res?.ok) {
-          showToast(`Не удалось отправить в Б24: ${res?.error || 'ошибка'}`);
+          let copied = false;
+          try { await navigator.clipboard.writeText(text); copied = true; } catch (e) {}
+          showToast(`Не удалось отправить в Б24 (${res?.error || 'ошибка'})${copied ? ' — текст скопирован в буфер' : ''}`);
           return;
         }
         const b24Id = res?.data?.result ? String(res.data.result) : undefined;
@@ -4162,21 +4217,27 @@
       pendingActions.add(`reply-${id}`);
       try {
         if (!store.settings.b24Webhook) {
-          try { await navigator.clipboard.writeText(text); } catch (e) {}
-          showToast('Не отправлено — вебхук Б24 не указан. Текст скопирован в буфер');
+          let copied = false;
+          try { await navigator.clipboard.writeText(text); copied = true; } catch (e) {}
+          showToast(copied ? 'Не отправлено — вебхук Б24 не указан. Текст скопирован в буфер' : 'Не отправлено — вебхук Б24 не указан');
           return;
         }
-        let res = null;
-        if (t.b24DialogId) {
-          res = await callBridge('B24_CALL', {
-            webhook: store.settings.b24Webhook,
-            method: 'im.message.add',
-            params: { DIALOG_ID: t.b24DialogId, MESSAGE: text, ...(t.b24MessageId ? { REPLY_ID: t.b24MessageId } : {}) }
-          });
-          if (!res?.ok) {
-            showToast(`Не удалось отправить в Б24: ${res?.error || 'ошибка'}`);
-            return;
-          }
+        if (!t.b24DialogId) {
+          let copied = false;
+          try { await navigator.clipboard.writeText(text); copied = true; } catch (e) {}
+          showToast(copied ? 'Не отправлено — у обращения нет чата Б24. Текст скопирован в буфер' : 'Не отправлено — у обращения нет чата Б24');
+          return;
+        }
+        const res = await callBridge('B24_CALL', {
+          webhook: store.settings.b24Webhook,
+          method: 'im.message.add',
+          params: { DIALOG_ID: t.b24DialogId, MESSAGE: text, ...(t.b24MessageId ? { REPLY_ID: t.b24MessageId } : {}) }
+        });
+        if (!res?.ok) {
+          let copied = false;
+          try { await navigator.clipboard.writeText(text); copied = true; } catch (e) {}
+          showToast(`Не удалось отправить в Б24 (${res?.error || 'ошибка'})${copied ? ' — текст скопирован в буфер' : ''}`);
+          return;
         }
         const b24Id = res?.data?.result ? String(res.data.result) : undefined;
         const nowStr = new Date().toLocaleString('ru-RU', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
@@ -4305,9 +4366,7 @@
           const live = await callBridge('FETCH_LESSON_LIVE', { crmId: null, scheduleId: sid }, 12000);
           if (live?.erpAuthRequired) { erpLivePollPausedForAuth = true; return; }
           if (mySeq !== fetchSeq || selectedDate !== getTodayISO()) return;
-          if (!live?.erpUnreachable) {
-            autoStartMaterialMeta.set(sid, { count: meta.count + 1, lastTryAt: nowMs });
-          }
+          autoStartMaterialMeta.set(sid, { count: meta.count + 1, lastTryAt: nowMs });
           const freshDetail = live?.erpDetail || null;
           if (freshDetail) {
             const merged = { ...(l.erp.detail || {}), ...freshDetail };
@@ -4352,6 +4411,7 @@
 
     let lastRenderedMinute = new Date().getMinutes();
     setInterval(() => {
+      if (document.visibilityState !== 'visible') return;
       const now = new Date();
       if (now.getMinutes() === lastRenderedMinute) return;
       lastRenderedMinute = now.getMinutes();
@@ -4475,8 +4535,12 @@
         fetchToday();
       }
     });
+    let lastOnlineFetchAt = 0;
     window.addEventListener('online', () => {
-      if (bridgeConnected) fetchToday();
+      if (!bridgeConnected) return;
+      if ((Date.now() - lastOnlineFetchAt) < 15000) return;
+      lastOnlineFetchAt = Date.now();
+      fetchToday();
     });
   })();
 })();
