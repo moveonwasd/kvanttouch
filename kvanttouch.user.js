@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         ((квантtouch))
 // @namespace    https://moveonwasd.github.io/kvanttouch/
-// @version      2.8.0
+// @version      2.8.1
 // @description  Мост для синхронизации AlfaCRM, ERP Квантастика, Контур.Толк и Битрикс24 в едином интерфейсе ((квантtouch))
 // @author       Kvantastica
 // @updateURL    https://moveonwasd.github.io/kvanttouch/kvanttouch.user.js
@@ -22,6 +22,7 @@
 // @grant        GM_addValueChangeListener
 // @grant        GM_removeValueChangeListener
 // @grant        GM_openInTab
+// @grant        GM_cookie
 // @grant        window.close
 // @grant        unsafeWindow
 // @run-at       document-idle
@@ -31,7 +32,7 @@
     'use strict';
 
     const host = window.location.hostname;
-    const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info.script) ? GM_info.script.version : '2.8.0';
+    const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info.script) ? GM_info.script.version : '2.8.1';
     const STORE_KEY = 'kvant_touch_store_v2';
 
     const CRM_BASE = 'https://codeclassonline.s20.online';
@@ -47,6 +48,8 @@
                     data: options.data,
                     timeout: options.timeout || 12000,
                     anonymous: false,
+                    withCredentials: true,
+                    ...(options.cookie ? { cookie: options.cookie } : {}),
                     headers: {
                         'Accept': options.accept || (options.expectJson ? 'application/json, text/plain, */*' : 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8'),
                         ...(options.expectJson !== false || options.xhr ? { 'X-Requested-With': 'XMLHttpRequest' } : {}),
@@ -934,6 +937,45 @@
 
     const handledSaveReqs = new Map(); // reqId -> ts (in-process dedupe)
 
+    let cachedErpCsrf = null;
+    let cachedErpCsrfAt = 0;
+
+    async function getErpCookieInfo() {
+        if (typeof GM_cookie === 'undefined' || typeof GM_cookie.list !== 'function') return { cookie: '', xsrf: '' };
+        return new Promise((resolve) => {
+            try {
+                GM_cookie.list({ url: ERP_BASE }, (cookies, err) => {
+                    if (err || !Array.isArray(cookies)) { resolve({ cookie: '', xsrf: '' }); return; }
+                    const cookie = cookies.map((c) => `${c.name}=${c.value}`).join('; ');
+                    const xsrfObj = cookies.find((c) => c.name === 'XSRF-TOKEN');
+                    const xsrf = xsrfObj ? decodeURIComponent(xsrfObj.value) : '';
+                    resolve({ cookie, xsrf });
+                });
+            } catch (e) {
+                resolve({ cookie: '', xsrf: '' });
+            }
+        });
+    }
+
+    async function getErpCsrfToken(force = false, cookieHeader = '') {
+        if (!force && cachedErpCsrf && (Date.now() - cachedErpCsrfAt) < 30 * 60 * 1000) return cachedErpCsrf;
+        const r = await gmRequest({
+            url: `${ERP_BASE}/admin/teacher-study`,
+            expectJson: false,
+            ...(cookieHeader ? { cookie: cookieHeader } : {}),
+            headers: erpHeaders
+        });
+        if (!r.ok || !r.text) return '';
+        const m = r.text.match(/<meta\s+name=["']csrf-token["']\s+content=["']([^"']+)["']/i)
+            || r.text.match(/content=["']([^"']+)["']\s+name=["']csrf-token["']/i);
+        if (m && m[1]) {
+            cachedErpCsrf = m[1];
+            cachedErpCsrfAt = Date.now();
+            return cachedErpCsrf;
+        }
+        return '';
+    }
+
     async function erpSaveCoins(userId, journalId, formObj, reqId) {
         const now = Date.now();
         for (const [k, ts] of handledSaveReqs) {
@@ -947,17 +989,26 @@
         handledSaveReqs.set(dedupeKey, now);
         console.log('[kvanttouch] erpSaveCoins EXEC:', { userId, journalId, reqId, formObj, scriptVer: SCRIPT_VERSION });
         const gmRes = await erpApiWithFallback('SAVE_COINS', { userId, journalId, form: formObj }, async () => {
+            const { cookie, xsrf } = await getErpCookieInfo();
+            const csrf = await getErpCsrfToken(false, cookie);
+            const hdrs = {
+                ...erpHeaders,
+                'Content-Type': 'application/json',
+                ...(csrf ? { 'X-CSRF-TOKEN': csrf } : {}),
+                ...(xsrf ? { 'X-XSRF-TOKEN': xsrf } : {})
+            };
             const r = await gmRequest({
                 method: 'POST',
                 url: `${ERP_BASE}/api/admin/coin/add-form`,
                 data: JSON.stringify({ form: formObj, user_id: userId, journal_id: journalId }),
                 expectJson: true,
-                headers: { ...erpHeaders, 'Content-Type': 'application/json' }
+                ...(cookie ? { cookie } : {}),
+                headers: hdrs
             });
-            console.log('[kvanttouch] erpSaveCoins gmRequest result:', { ok: r.ok, status: r.status, authRequired: r.authRequired, error: r.error, data: r.data });
+            console.log('[kvanttouch] erpSaveCoins gmRequest result:', { ok: r.ok, status: r.status, authRequired: r.authRequired, hasCsrf: Boolean(csrf), hasCookie: Boolean(cookie), error: r.error });
             return r;
         });
-        console.log('[kvanttouch] erpSaveCoins FINAL result:', { ok: gmRes?.ok, status: gmRes?.status, data: gmRes?.data, _debug: gmRes?._debug });
+        console.log('[kvanttouch] erpSaveCoins FINAL result:', { ok: gmRes?.ok, status: gmRes?.status, data: gmRes?.data });
         return gmRes;
     }
 
