@@ -1,13 +1,14 @@
 /* ============================================================================
-   ((квантtouch)) v2.9.3 — Core Controller
+   ((квантtouch)) v2.9.4 — Core Controller
    ============================================================================ */
 
 (() => {
   'use strict';
 
-  const REQUIRED_SCRIPT_VERSION = '2.9.1';
+  const REQUIRED_SCRIPT_VERSION = '2.9.4';
   const B24_CHAT_SUPPORT = 'chat2915753'; // Поддержка: педагоги и админы
   const B24_CHAT_ZERO = 'chat2916055';    // Поддержка: новые клиенты + нулевые уроки
+  const B24_CHAT_SEARCH = 'chat5284931';  // Поиск учеников(преподаватели)
   const isZeroLessonText = (s) => /нулев|(?<![\p{L}\p{N}])0\s*(?:-?[йы]|урок)|урок\s*0(?![\p{L}\p{N}])/iu.test(String(s || ''));
   const LS_BACKUP_KEY = 'kvant_touch_store_v2_backup';
   const CACHE_RETENTION_MS = 65 * 24 * 60 * 60 * 1000;   // ~2+ months unused
@@ -2371,6 +2372,13 @@
               const badge = unread > 0 ? `<span class="pill-badge">+${unread}</span>` : '';
               return `<button class="pill-btn ${unread > 0 ? 'white' : 'ghost'}" type="button" onclick="openAbsentPostModal('${esc(l.id)}')">${icon('chat')}<span>${absentBtnText}</span>${badge}</button>`;
             }
+            const isZeroLesson = isZeroLessonText(l.title) || isZeroLessonText(l.erp?.lessonTitle) || isZeroLessonText(l.entityName) || isZeroLessonText(l.crm?.title) || isZeroLessonText(l.crm?.topic);
+            const wait5Min = !isZeroLesson && l.date === getTodayISO() && nowMin < l.startMin + 5;
+            if (wait5Min) {
+              const readyMin = l.startMin + 5;
+              const readyStr = `${String(Math.floor(readyMin / 60) % 24).padStart(2, '0')}:${String(readyMin % 60).padStart(2, '0')}`;
+              return `<button class="pill-btn ghost" type="button" disabled title="В канал «Поиск учеников(преподаватели)» можно отправлять спустя 5 минут от начала урока">${icon('chat')}<span>${absentBtnText} (с ${readyStr})</span></button>`;
+            }
             return `<button class="pill-btn white" type="button" onclick="sendAbsentList('${esc(l.id)}')">${icon('chat')}<span>${absentBtnText}</span></button>`;
           })()}
         </div>` : ''}
@@ -3664,23 +3672,64 @@
       if (!l || pendingActions.has(`absent-${lessonId}`)) return;
       const crmStudents = l.students.filter((st) => st.inCrm);
       const activeCrm = crmStudents.filter((st) => !st.paused);
-      const absent = activeCrm.filter((st) => !getStudentDraft(l, st).present).map((st) => st.name);
+      const absentStudents = activeCrm.filter((st) => !getStudentDraft(l, st).present);
+      const absent = absentStudents.map((st) => st.name);
       const frozen = crmStudents.filter((st) => st.paused).map((st) => st.name);
       const nobodyCame = activeCrm.length > 0 && absent.length === activeCrm.length;
       const isIndiv = l.type === 'individual' || activeCrm.length === 1;
       const isZero = isZeroLessonText(l.title) || isZeroLessonText(l.erp?.lessonTitle) || isZeroLessonText(l.entityName) || isZeroLessonText(l.crm?.title) || isZeroLessonText(l.crm?.topic);
-      const dialogId = isZero ? B24_CHAT_ZERO : B24_CHAT_SUPPORT;
-      const chatName = isZero ? 'Поддержка: новые клиенты + нулевые уроки' : 'Поддержка: педагоги и админы';
-      const lines = [`${l.entityName} (${l.startTime})`];
-      if (nobodyCame) {
-        lines.push(isIndiv ? 'Не подключается на индив, поищите, пожалуйста' : 'Никто не подключается, поищите, пожалуйста');
+      const nowObj = new Date();
+      const nowMin = nowObj.getHours() * 60 + nowObj.getMinutes();
+      if (!isZero && l.date === getTodayISO() && nowMin < l.startMin + 5) {
+        const readyMin = l.startMin + 5;
+        const readyStr = `${String(Math.floor(readyMin / 60) % 24).padStart(2, '0')}:${String(readyMin % 60).padStart(2, '0')}`;
+        showToast(`Отправлять в «Поиск учеников» можно с ${readyStr} (спустя 5 минут от начала урока)`);
+        return;
+      }
+      const dialogId = isZero ? B24_CHAT_ZERO : B24_CHAT_SEARCH;
+      const chatName = isZero ? 'Поддержка: новые клиенты + нулевые уроки' : 'Поиск учеников(преподаватели)';
+
+      let text = '';
+      const missingDobNames = [];
+      if (isZero) {
+        const lines = [`${l.entityName} (${l.startTime})`];
+        if (nobodyCame) {
+          lines.push(isIndiv ? 'Не подключается на индив, поищите, пожалуйста' : 'Никто не подключается, поищите, пожалуйста');
+        } else {
+          lines.push('Отсутствуют:', ...(absent.length ? absent.map((n) => `— ${n}`) : ['— все на месте']));
+        }
+        if (frozen.length) {
+          lines.push('', 'На заморозке:', ...frozen.map((n) => `— ${n}`));
+        }
+        text = lines.join('\n');
       } else {
-        lines.push('Отсутствуют:', ...(absent.length ? absent.map((n) => `— ${n}`) : ['— все на месте']));
+        // Plain-text FIO list for AI parsing in «Поиск учеников(преподаватели)»
+        // Fetch DOB from AlfaCRM for students without a patronymic (< 3 words)
+        const needDob = absentStudents.filter((st) => String(st.name || '').trim().split(/\s+/).filter(Boolean).length < 3);
+        const dobMap = new Map();
+        if (needDob.length && bridgeConnected) {
+          await Promise.all(needDob.map(async (st) => {
+            try {
+              const res = await callBridge('CRM_GET_CUSTOMER_DOB', { customerId: st.cid }, 4500);
+              if (res?.ok && res.dob) dobMap.set(st.cid, res.dob);
+              else missingDobNames.push(st.name);
+            } catch (e) {
+              missingDobNames.push(st.name);
+            }
+          }));
+        } else if (needDob.length) {
+          needDob.forEach((st) => missingDobNames.push(st.name));
+        }
+        const aiLines = absentStudents.map((st) => {
+          const dob = dobMap.get(st.cid);
+          return dob ? `${st.name} (д.р. ${dob})` : st.name;
+        });
+        text = aiLines.join('\n');
       }
-      if (frozen.length) {
-        lines.push('', 'На заморозке:', ...frozen.map((n) => `— ${n}`));
+
+      if (!isZero && missingDobNames.length) {
+        showToast(`Нет отчества и не удалось получить дату рождения из AlfaCRM: ${missingDobNames.join(', ')}`);
       }
-      const text = lines.join('\n');
 
       const doSend = async (finalText) => {
         const msgText = (finalText || '').trim();
@@ -3689,8 +3738,9 @@
         pendingActions.add(`absent-${lessonId}`);
         try {
           if (!store.settings.b24Webhook) {
-            try { await navigator.clipboard.writeText(msgText); } catch (e) {}
-            showToast('Список скопирован в буфер (вебхук Б24 не указан)');
+            let copied = false;
+            try { await navigator.clipboard.writeText(msgText); copied = true; } catch (e) {}
+            showToast(copied ? 'Список скопирован в буфер (вебхук Б24 не указан)' : 'Не отправлено — вебхук Б24 не указан');
             return;
           }
           const res = await callBridge('B24_CALL', {
