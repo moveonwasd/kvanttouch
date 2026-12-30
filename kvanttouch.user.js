@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         ((квантtouch))
 // @namespace    https://moveonwasd.github.io/kvanttouch/
-// @version      2.9.9
+// @version      2.9.10
 // @description  Мост для синхронизации AlfaCRM, ERP Квантастика, Контур.Толк и Битрикс24 в едином интерфейсе ((квантtouch))
 // @author       Kvantastica
 // @updateURL    https://moveonwasd.github.io/kvanttouch/kvanttouch.user.js
@@ -32,7 +32,7 @@
     'use strict';
 
     const host = window.location.hostname;
-    const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info.script) ? GM_info.script.version : '2.9.9';
+    const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info.script) ? GM_info.script.version : '2.9.10';
     const STORE_KEY = 'kvant_touch_store_v2';
 
     const CRM_BASE = 'https://codeclassonline.s20.online';
@@ -562,15 +562,18 @@
             }
         } catch (e) {}
         if (!talkOrigin) return null;
-        const res = await gmRequest({
-            url: `${talkOrigin}/api/recordings?skip=0&top=1&initiator=true`,
-            expectJson: true,
-            treat403AsAuth: true,
-            timeout: 8000,
-            headers: { 'Accept': 'application/json' }
+        const jsonHdr = { 'Accept': 'application/json' };
+        const [mineRes, allRes] = await Promise.all([
+            gmRequest({ url: `${talkOrigin}/api/recordings?skip=0&top=1&initiator=true`, expectJson: true, timeout: 8000, headers: jsonHdr }),
+            gmRequest({ url: `${talkOrigin}/api/recordings?skip=0&top=1&initiator=false`, expectJson: true, timeout: 8000, headers: jsonHdr })
+        ]);
+        if (mineRes.ok || allRes.ok) return true;
+        console.warn('[kvanttouch] checkTalkAuth failed:', {
+            mine: { ok: mineRes.ok, status: mineRes.status, auth: mineRes.authRequired, finalUrl: mineRes.finalUrl, err: mineRes.error },
+            all: { ok: allRes.ok, status: allRes.status, auth: allRes.authRequired, finalUrl: allRes.finalUrl, err: allRes.error }
         });
-        if (res.authRequired || res.status === 401 || res.status === 403) return false;
-        if (res.ok) return true;
+        if (mineRes.authRequired || mineRes.status === 401 || allRes.authRequired || allRes.status === 401) return false;
+        if (mineRes.status === 403 && allRes.status === 403) return false;
         return null;
     }
 
