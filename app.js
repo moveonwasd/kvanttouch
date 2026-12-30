@@ -1,11 +1,11 @@
 /* ============================================================================
-   ((квантtouch)) v2.9.18 — Core Controller
+   ((квантtouch)) v2.9.20 — Core Controller
    ============================================================================ */
 
 (() => {
   'use strict';
 
-  const REQUIRED_SCRIPT_VERSION = '2.9.13';
+  const REQUIRED_SCRIPT_VERSION = '2.9.14';
   const B24_CHAT_SUPPORT = 'chat2915753'; // Поддержка: педагоги и админы
   const B24_CHAT_ZERO = 'chat2916055';    // Поддержка: новые клиенты + нулевые уроки
   const B24_CHAT_SEARCH = 'chat5284931';  // Поиск учеников(преподаватели)
@@ -299,7 +299,10 @@
       if (res?.authRequired) {
         recPickerState.authRequired = true;
         recPickerState.error = null;
-        renderSystemNotices();
+        if (lastPayload && lastPayload.talkAuthOk !== false) {
+          lastPayload.talkAuthOk = false;
+          renderSystemNotices();
+        }
       } else if (!silent || !recPickerState.items.length) {
         recPickerState.authRequired = false;
         recPickerState.error = res?.error || 'Не удалось загрузить записи из Контур.Толка';
@@ -309,6 +312,11 @@
       return;
     }
     recPickerState.error = null;
+    recPickerState.authRequired = false;
+    if (lastPayload && lastPayload.talkAuthOk !== true) {
+      lastPayload.talkAuthOk = true;
+      renderSystemNotices();
+    }
     recPickerState.items = Array.isArray(res.recordings) ? res.recordings : [];
     recPickerState.items.forEach((r) => {
       if (r.url && r.title) recPickerState.labels[r.url] = r.title;
@@ -1578,7 +1586,7 @@
       }
       if (!store.settings.talkUrl) {
         items.push(noticeRow('Не указана ссылка на <strong>Контур.Толк</strong>.', noticeBtn('Открыть настройки', 'openSettingsModal()')));
-      } else if (lastPayload.talkAuthOk === false || recPickerState.authRequired) {
+      } else if (lastPayload.talkAuthOk === false) {
         const cleanTalk = safeUrl(store.settings.talkUrl);
         if (cleanTalk) {
           items.push(noticeRow('Не выполнен вход в <strong>Контур.Толк</strong> — ссылки на записи придётся вставлять вручную.', normalNoticeBtn('Войти в Толк', cleanTalk), 'normal'));
