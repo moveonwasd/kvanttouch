@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         ((квантtouch))
 // @namespace    https://moveonwasd.github.io/kvanttouch/
-// @version      2.9.10
+// @version      2.9.11
 // @description  Мост для синхронизации AlfaCRM, ERP Квантастика, Контур.Толк и Битрикс24 в едином интерфейсе ((квантtouch))
 // @author       Kvantastica
 // @updateURL    https://moveonwasd.github.io/kvanttouch/kvanttouch.user.js
@@ -32,7 +32,7 @@
     'use strict';
 
     const host = window.location.hostname;
-    const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info.script) ? GM_info.script.version : '2.9.10';
+    const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info.script) ? GM_info.script.version : '2.9.11';
     const STORE_KEY = 'kvant_touch_store_v2';
 
     const CRM_BASE = 'https://codeclassonline.s20.online';
@@ -568,12 +568,12 @@
             gmRequest({ url: `${talkOrigin}/api/recordings?skip=0&top=1&initiator=false`, expectJson: true, timeout: 8000, headers: jsonHdr })
         ]);
         if (mineRes.ok || allRes.ok) return true;
-        console.warn('[kvanttouch] checkTalkAuth failed:', {
-            mine: { ok: mineRes.ok, status: mineRes.status, auth: mineRes.authRequired, finalUrl: mineRes.finalUrl, err: mineRes.error },
-            all: { ok: allRes.ok, status: allRes.status, auth: allRes.authRequired, finalUrl: allRes.finalUrl, err: allRes.error }
+        // Kontur.Talk can return 401 on plain /api/recordings even when logged into the SPA;
+        // return null (unknown) so we don't show a false "not logged in" banner until the real auth header is mapped.
+        console.warn('[kvanttouch] checkTalkAuth inconclusive:', {
+            mine: { status: mineRes.status, auth: mineRes.authRequired, finalUrl: mineRes.finalUrl },
+            all: { status: allRes.status, auth: allRes.authRequired, finalUrl: allRes.finalUrl }
         });
-        if (mineRes.authRequired || mineRes.status === 401 || allRes.authRequired || allRes.status === 401) return false;
-        if (mineRes.status === 403 && allRes.status === 403) return false;
         return null;
     }
 
