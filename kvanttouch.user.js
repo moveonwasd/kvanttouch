@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         ((квантtouch))
 // @namespace    https://moveonwasd.github.io/kvanttouch/
-// @version      2.9.14
+// @version      2.9.15
 // @description  Мост для синхронизации AlfaCRM, ERP Квантастика, Контур.Толк и Битрикс24 в едином интерфейсе ((квантtouch))
 // @author       Kvantastica
 // @updateURL    https://moveonwasd.github.io/kvanttouch/kvanttouch.user.js
@@ -25,14 +25,14 @@
 // @grant        GM_cookie
 // @grant        window.close
 // @grant        unsafeWindow
-// @run-at       document-idle
+// @run-at       document-start
 // ==/UserScript==
 
 (function () {
     'use strict';
 
     const host = window.location.hostname;
-    const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info.script) ? GM_info.script.version : '2.9.14';
+    const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info.script) ? GM_info.script.version : '2.9.15';
     const STORE_KEY = 'kvant_touch_store_v2';
 
     const CRM_BASE = 'https://codeclassonline.s20.online';
@@ -1849,7 +1849,19 @@
             }
         } catch (e) {}
 
-        // 3A. Auto-grab latest recording link from /content/artifacts/recordings
+        const onDomReady = (fn) => {
+            if (document.readyState === 'loading') {
+                document.addEventListener('DOMContentLoaded', fn, { once: true });
+            } else {
+                fn();
+            }
+        };
+
+        // Also re-scan storage once DOM is ready in case OIDC writes token after document-start
+        onDomReady(() => { scanTalkStorageForToken(); });
+
+        // 3A. Auto-grab latest recording link from /content/artifacts/recordings (waits for DOM)
+        onDomReady(() => {
         const readGrabReq = () => {
             try {
                 const raw = sessionStorage.getItem('kvant_grab_req');
@@ -2198,5 +2210,7 @@
                 }, 2500);
             }
         }, 500);
+    }
+        }); // end onDomReady for Role 3A/3B
     }
 })();
