@@ -1,11 +1,11 @@
 /* ============================================================================
-   ((квантtouch)) v2.9.10 — Core Controller
+   ((квантtouch)) v2.9.15 — Core Controller
    ============================================================================ */
 
 (() => {
   'use strict';
 
-  const REQUIRED_SCRIPT_VERSION = '2.9.10';
+  const REQUIRED_SCRIPT_VERSION = '2.9.11';
   const B24_CHAT_SUPPORT = 'chat2915753'; // Поддержка: педагоги и админы
   const B24_CHAT_ZERO = 'chat2916055';    // Поддержка: новые клиенты + нулевые уроки
   const B24_CHAT_SEARCH = 'chat5284931';  // Поиск учеников(преподаватели)
@@ -293,10 +293,6 @@
     if (mySeq !== recPickerState.seq || !recPickerState.open || recPickerState.lessonId !== lessonId) return;
     recPickerState.loading = false;
     if (!res?.ok) {
-      if (res?.authRequired && lastPayload && lastPayload.talkAuthOk !== false) {
-        lastPayload.talkAuthOk = false;
-        renderSystemNotices();
-      }
       if (!silent || !recPickerState.items.length) {
         recPickerState.error = res?.error || 'Не удалось загрузить записи из Контур.Толка';
       }
