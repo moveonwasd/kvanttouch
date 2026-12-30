@@ -1,5 +1,5 @@
 /* ============================================================================
-   ((квантtouch)) v2.9.17 — Core Controller
+   ((квантtouch)) v2.9.18 — Core Controller
    ============================================================================ */
 
 (() => {
@@ -210,6 +210,7 @@
       } else {
         opts.push(`<option value="" selected>Выбрать…</option>`);
       }
+      opts.push(`<option value="__manual__">Ввести ссылку вручную…</option>`);
       return opts.join('');
     }
     if (recPickerState.loading && !recPickerState.items.length) {
@@ -257,7 +258,7 @@
         recPickerState.lastHtml = nextHtml;
         sel.innerHTML = nextHtml;
       }
-      sel.disabled = lastPayload?.talkAuthOk === false || recPickerState.authRequired;
+      sel.disabled = false;
     }
   }
 
@@ -298,6 +299,7 @@
       if (res?.authRequired) {
         recPickerState.authRequired = true;
         recPickerState.error = null;
+        renderSystemNotices();
       } else if (!silent || !recPickerState.items.length) {
         recPickerState.authRequired = false;
         recPickerState.error = res?.error || 'Не удалось загрузить записи из Контур.Толка';
@@ -331,11 +333,10 @@
     }
     const optsHtml = buildRecSelectOptionsHtml(l, currentUrl);
     recPickerState.lastHtml = optsHtml;
-    const talkNotAuthed = lastPayload?.talkAuthOk === false || recPickerState.authRequired;
     return `
       <div class="expanded-footer-comment">
         <label class="field-label" for="rec-picker-select">Ссылка на запись</label>
-        <select id="rec-picker-select" class="reason-select rec-native-select"${talkNotAuthed ? ' disabled' : ''} onpointerdown="onTalkRecSelectOpen('${esc(l.id)}')" onfocus="onTalkRecSelectOpen('${esc(l.id)}')" onblur="onTalkRecSelectBlur('${esc(l.id)}')" onchange="onTalkRecSelectChange('${esc(l.id)}', this.value)">${optsHtml}</select>
+        <select id="rec-picker-select" class="reason-select rec-native-select" onpointerdown="onTalkRecSelectOpen('${esc(l.id)}')" onfocus="onTalkRecSelectOpen('${esc(l.id)}')" onblur="onTalkRecSelectBlur('${esc(l.id)}')" onchange="onTalkRecSelectChange('${esc(l.id)}', this.value)">${optsHtml}</select>
       </div>
     `;
   }
@@ -1547,8 +1548,10 @@
     const noticeBtn = (label, hrefOrAction, isLink = false) => isLink
       ? `<a href="${esc(hrefOrAction)}" target="_blank" rel="noopener noreferrer" class="pill-btn" style="background:var(--ink-dark);color:var(--accent-yellow);padding:7px 16px;font-size:13.5px;text-decoration:none;">${esc(label)}</a>`
       : `<button type="button" class="pill-btn" style="background:var(--ink-dark);color:var(--accent-yellow);padding:7px 16px;font-size:13.5px;" onclick="${hrefOrAction}">${esc(label)}</button>`;
-    const noticeRow = (html, actions) =>
-      `<div class="system-notice" style="justify-content:space-between;flex-wrap:wrap;gap:12px;"><span style="display:inline-flex;align-items:center;gap:10px;">${icon('hex-alert')}<span>${html}</span></span><span style="display:inline-flex;align-items:center;gap:8px;flex-wrap:wrap;">${actions}</span></div>`;
+    const noticeRow = (html, actions, variant = 'urgent') =>
+      `<div class="system-notice${variant === 'normal' ? ' normal' : ''}" style="justify-content:space-between;flex-wrap:wrap;gap:12px;"><span style="display:inline-flex;align-items:center;gap:10px;">${icon(variant === 'normal' ? 'tri-alert' : 'hex-alert')}<span>${html}</span></span><span style="display:inline-flex;align-items:center;gap:8px;flex-wrap:wrap;">${actions}</span></div>`;
+    const normalNoticeBtn = (label, href) =>
+      `<a href="${esc(href)}" target="_blank" rel="noopener noreferrer" class="pill-btn white" style="padding:7px 16px;font-size:13.5px;text-decoration:none;">${esc(label)}</a>`;
 
     if (bridgeChecked && !bridgeConnected) {
       items.push(noticeRow('У вас <strong>не установлен скрипт</strong>.', noticeBtn('Установить скрипт', 'kvanttouch.user.js', true)));
@@ -1575,10 +1578,10 @@
       }
       if (!store.settings.talkUrl) {
         items.push(noticeRow('Не указана ссылка на <strong>Контур.Толк</strong>.', noticeBtn('Открыть настройки', 'openSettingsModal()')));
-      } else if (lastPayload.talkAuthOk === false) {
+      } else if (lastPayload.talkAuthOk === false || recPickerState.authRequired) {
         const cleanTalk = safeUrl(store.settings.talkUrl);
         if (cleanTalk) {
-          items.push(noticeRow('Не выполнен вход в <strong>Контур.Толк</strong>.', noticeBtn('Войти в Толк', cleanTalk, true)));
+          items.push(noticeRow('Не выполнен вход в <strong>Контур.Толк</strong> — ссылки на записи придётся вставлять вручную.', normalNoticeBtn('Войти в Толк', cleanTalk), 'normal'));
         } else {
           items.push(noticeRow('Некорректная ссылка на <strong>Контур.Толк</strong>.', noticeBtn('Исправить', 'openSettingsModal()')));
         }
@@ -3592,7 +3595,7 @@
       schedulePersistStore(document.getElementById('lesson-save-ind'));
     },
     onTalkRecSelectOpen: (lessonId) => {
-      if (lastPayload?.talkAuthOk === false) return;
+      if (lastPayload?.talkAuthOk === false || recPickerState.authRequired) return;
       if (recPickerState.lessonId === lessonId && recPickerState.open) return;
       recPickerState.lessonId = lessonId;
       recPickerState.manual = false;
