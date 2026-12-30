@@ -1,11 +1,11 @@
 /* ============================================================================
-   ((квантtouch)) v2.9.24 — Core Controller
+   ((квантtouch)) v2.9.25 — Core Controller
    ============================================================================ */
 
 (() => {
   'use strict';
 
-  const REQUIRED_SCRIPT_VERSION = '2.9.16';
+  const REQUIRED_SCRIPT_VERSION = '2.9.17';
   const B24_CHAT_SUPPORT = 'chat2915753'; // Поддержка: педагоги и админы
   const B24_CHAT_ZERO = 'chat2916055';    // Поддержка: новые клиенты + нулевые уроки
   const B24_CHAT_SEARCH = 'chat5284931';  // Поиск учеников(преподаватели)
@@ -1770,14 +1770,14 @@
         : 0;
 
       html.push(`
-        <article class="${classes.join(' ')}" tabindex="0" role="button" data-open-lesson="${esc(l.id)}">
+        <article class="${classes.join(' ')}" data-open-lesson="${esc(l.id)}">
           <div class="lesson-card-main">
             <div class="lesson-card-left">
               <svg class="lesson-logo-svg" data-course="${esc(l.course)}" data-num="${esc(l.num)}" data-color="${logoColor}" data-width="78"></svg>
               <div class="lesson-info">
                 <div class="lesson-entity">${icon(entityIcon)}<span>${esc(l.entityName)}</span></div>
                 <div class="lesson-title-row">
-                  <span class="lesson-title">${esc(l.title)}</span>
+                  <span class="lesson-title" role="button" tabindex="0" data-open-lesson="${esc(l.id)}">${esc(l.title)}</span>
                   ${renderCardWarnings(l.warnings)}
                 </div>
                 <div class="lesson-time">${icon('clock')}<span>${esc(l.startTime)} — ${esc(l.endTime)}</span></div>
@@ -2043,14 +2043,15 @@
   }
 
   function openPromptModal({ title, label, placeholder = '', defaultValue = '', confirmLabel = 'Сохранить', onConfirm }) {
+    const inputId = `prompt-inp-${Date.now()}`;
     pushModal(`prompt-${Date.now()}`, 'compact', `
       <div class="modal-header">
         ${icon('pencil', 'action')}
         <h2 class="modal-title">${esc(title)}</h2>
       </div>
       <div style="margin-bottom:24px;">
-        ${label ? `<label class="field-label" style="margin-bottom:16px;">${esc(label)}</label>` : ''}
-        <textarea class="kv-textarea" data-dialog-input placeholder="${esc(placeholder)}">${esc(defaultValue)}</textarea>
+        ${label ? `<label class="field-label" for="${inputId}" style="margin-bottom:16px;">${esc(label)}</label>` : ''}
+        <textarea id="${inputId}" class="kv-textarea" data-dialog-input placeholder="${esc(placeholder)}">${esc(defaultValue)}</textarea>
       </div>
       <div style="display:flex;justify-content:flex-end;gap:10px;flex-wrap:wrap;">
         <button class="pill-btn ghost" type="button" data-dialog-cancel>Отмена</button>
@@ -2210,6 +2211,7 @@
     if (!l) return;
     const mySeq = fetchSeq;
     const reqDate = selectedDate;
+    const preSyncSnap = (l.crm && l.status === '3') ? captureClosedCrmSnapshot(l) : null;
     const ind = document.getElementById('lesson-save-ind');
     if (ind) {
       ind.textContent = 'Обновление…';
@@ -2243,11 +2245,14 @@
       const draft = getDraft(l.id);
       const isClosed = l.status === '3' || l.status === '2';
       const isConducted = l.status === '3';
+      const modalStillOpen = modalStack.some((m) => m.id === `lesson-${lessonId}`);
+      const userEditedConducted = isConducted && preSyncSnap && captureClosedCrmSnapshot(l) !== preSyncSnap;
+      const shouldSyncDraft = !userEditedConducted && (!isConducted || modalStillOpen);
       let draftChanged = false;
       const rawCrm = (lastPayload?.crm?.data?.collection || []).find((c) => String(c.id) === l.crm?.crmId);
 
       if (typeof res.crm.note === 'string') {
-        if (isClosed || !draft.note) {
+        if (shouldSyncDraft && (isClosed || !draft.note)) {
           if (draft.note !== res.crm.note) {
             draft.note = res.crm.note;
             draft.updatedAt = Date.now();
@@ -2262,7 +2267,7 @@
         const liveCustomTopic = res.crm.topic && isCustomCrmTopic(res.crm.topic, l.erp) ? res.crm.topic.trim() : '';
         if (l.crm) l.crm.topic = liveCustomTopic;
         if (rawCrm) rawCrm.topic = liveCustomTopic;
-        if (draft.topicOverride) {
+        if (shouldSyncDraft && draft.topicOverride) {
           draft.topicOverride = '';
           draft.updatedAt = Date.now();
           draftChanged = true;
@@ -2275,7 +2280,7 @@
       if (res.crm.videoUrl) {
         if (l.crm) l.crm.videoUrl = res.crm.videoUrl;
         if (rawCrm) rawCrm.videoUrl = res.crm.videoUrl;
-        if (isClosed && draft.videoUrl !== res.crm.videoUrl) {
+        if (shouldSyncDraft && isClosed && draft.videoUrl !== res.crm.videoUrl) {
           draft.videoUrl = res.crm.videoUrl;
           draft.updatedAt = Date.now();
           draftChanged = true;
@@ -2283,7 +2288,7 @@
       } else if (isClosed) {
         if (l.crm) l.crm.videoUrl = '';
         if (rawCrm) rawCrm.videoUrl = '';
-        if (draft.videoUrl) {
+        if (shouldSyncDraft && draft.videoUrl) {
           draft.videoUrl = '';
           draft.updatedAt = Date.now();
           draftChanged = true;
@@ -2294,7 +2299,7 @@
         const st = l.students.find((x) => x.cid === cid);
         if (!st) return;
         const sd = getStudentDraft(l, st);
-        if (isConducted) {
+        if (isConducted && shouldSyncDraft) {
           const nextPresent = Boolean(sInfo.present);
           if (sd.present !== nextPresent) { sd.present = nextPresent; draftChanged = true; }
           if (sInfo.reasonId && sd.reasonId !== String(sInfo.reasonId)) { sd.reasonId = String(sInfo.reasonId); draftChanged = true; }
@@ -2303,7 +2308,7 @@
       });
 
       if (draftChanged) persistStore();
-      if (isConducted) {
+      if (isConducted && modalStillOpen && !userEditedConducted) {
         const updatedSnap = captureClosedCrmSnapshot(l);
         if (updatedSnap) closedCrmSnapshots.set(l.id, updatedSnap);
       }
@@ -2681,7 +2686,7 @@
       <div class="modal-header" style="flex-direction:column;align-items:flex-start;gap:4px;margin-bottom:8px;">
         <div style="display:flex;align-items:center;gap:10px;width:100%;">
           <h2 class="modal-title">${esc(st.name)}</h2>
-          <span class="modal-subtitle-note" role="status" aria-live="polite" style="margin-left:auto;">Автосохранение при закрытии</span>
+          <span class="modal-subtitle-note visible" role="status" aria-live="polite" style="margin-left:auto;">Автосохранение при закрытии</span>
         </div>
         <span class="kk-total-pill" style="margin-left:0;">${totalLine}</span>
       </div>
@@ -2720,7 +2725,7 @@
         <h2 class="modal-title">Комментарий о ${esc(st.name)}</h2>
         <span id="note-save-ind" class="modal-subtitle-note" role="status" aria-live="polite">Сохранено</span>
       </div>
-      <textarea class="kv-textarea" placeholder="Укажите здесь причину отсутствия, если выбрали «Другое» или прочие пометки об этом(-й) ученике(-це)." oninput="updateStudentNote('${esc(lessonId)}','${esc(cid)}',this.value)">${esc(sd.studentNote || '')}</textarea>
+      <textarea class="kv-textarea" aria-label="Комментарий об ученике" placeholder="Укажите здесь причину отсутствия, если выбрали «Другое» или прочие пометки об этом(-й) ученике(-це)." oninput="updateStudentNote('${esc(lessonId)}','${esc(cid)}',this.value)">${esc(sd.studentNote || '')}</textarea>
     `);
   }
 
@@ -3769,6 +3774,13 @@
         const res = await callBridge('ENABLE_TALK_REC_ACCESS', { talkUrl: store.settings.talkUrl, recId: rec.id }, 15000);
         if (res?.ok && res.accessUpdated) {
           showToast('Доступ к записи открыт для всех по ссылке');
+        } else if (res?.authRequired) {
+          recPickerState.authRequired = true;
+          if (lastPayload && lastPayload.talkAuthOk !== false) {
+            lastPayload.talkAuthOk = false;
+            renderSystemNotices();
+          }
+          showToast('Ссылка вставлена, но для открытия доступа выполните вход в Контур.Толк');
         } else if (!res?.ok) {
           showToast(res?.error ? `Ссылка вставлена, но: ${res.error}` : 'Проверьте доступ к записи в Контур.Толке вручную');
         }
@@ -3842,7 +3854,7 @@
       getStudentDraft(l, st).studentNote = val;
       schedulePersistStore(document.getElementById('note-save-ind'));
       // Update only the filled indicator dot without thrashing the expanded modal DOM
-      const btn = document.querySelector(`.note-btn[onclick*="${CSS.escape(cid)}"]`);
+      const btn = document.querySelector(`.note-btn[data-open-note-cid="${CSS.escape(cid)}"]`);
       if (btn) btn.classList.toggle('filled', Boolean(val.trim()));
     },
     updateLessonNote: (lessonId, val) => {
@@ -3851,7 +3863,9 @@
     },
     sendAbsentList: async (lessonId) => {
       const l = lessons.find((x) => x.id === lessonId);
-      if (!l || pendingActions.has(`absent-${lessonId}`)) return;
+      if (!l || pendingActions.has(`absent-${lessonId}`) || pendingActions.has(`absent-open-${lessonId}`)) return;
+      pendingActions.add(`absent-open-${lessonId}`);
+      try {
       const crmStudents = l.students.filter((st) => st.inCrm);
       const activeCrm = crmStudents.filter((st) => !st.paused);
       const absentStudents = activeCrm.filter((st) => !getStudentDraft(l, st).present);
@@ -4009,6 +4023,9 @@
           await doSend(finalText);
         });
       });
+      } finally {
+        pendingActions.delete(`absent-open-${lessonId}`);
+      }
     },
     cancelLessonAction: (lessonId) => {
       const l = lessons.find((x) => x.id === lessonId);
@@ -4037,6 +4054,10 @@
             const res = await callBridge('CRM_CANCEL', { lessonId: l.crm.crmId, note });
             if (!res?.ok) { showToast(`Не удалось отменить в CRM: ${res?.error || 'ошибка'}`); return; }
             if (willCloseErp) {
+              if (!l.erp.startAt) {
+                const startRes = await callBridge('ERP_START', { scheduleId: l.erp.scheduleId });
+                if (startRes?.ok) l.erp.startAt = new Date().toISOString();
+              }
               const erpRes = await callBridge('ERP_FINISH', {
                 scheduleId: l.erp.scheduleId,
                 lessonCommunicationsEnabled: Boolean(l.erp.detail?.lessonCommunicationsEnabled)
@@ -4421,7 +4442,7 @@
       const meta = ISSUE_TYPES[d.type] || ISSUE_TYPES.other;
       const title = `${meta.label}${d.student ? ` у ${d.student}` : ''}${d.group ? ` для ${d.group}` : ''}`;
       const origLesson = d.extra?.lesson || null;
-      const isZero = isZeroLessonText(d.group) || isZeroLessonText(origLesson?.title) || isZeroLessonText(origLesson?.erp?.lessonTitle) || isZeroLessonText(origLesson?.crm?.title) || isZeroLessonText(origLesson?.crm?.topic);
+      const isZero = isZeroLessonText(d.group) || isZeroLessonText(d.text) || isZeroLessonText(origLesson?.title) || isZeroLessonText(origLesson?.erp?.lessonTitle) || isZeroLessonText(origLesson?.crm?.title) || isZeroLessonText(origLesson?.crm?.topic);
       const dialogId = isZero ? B24_CHAT_ZERO : B24_CHAT_SUPPORT;
       const nowStr = formatMskDateTime();
       let b24MessageId = null;
@@ -4756,7 +4777,7 @@
         }
         // Auto-unlock "Отправить список отсутствующих (с ЧЧ:ММ)" in-place once startMin + 5 MSK arrives
         const absentBtn = m.layer.querySelector('#absent-send-btn[data-wait-until]');
-        if (absentBtn && selectedDate === getTodayISO() && nowMin >= Number(absentBtn.dataset.waitUntil)) {
+        if (absentBtn && (selectedDate < getTodayISO() || (selectedDate === getTodayISO() && nowMin >= Number(absentBtn.dataset.waitUntil)))) {
           absentBtn.disabled = false;
           absentBtn.removeAttribute('data-wait-until');
           absentBtn.removeAttribute('title');
