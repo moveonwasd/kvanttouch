@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         ((квантtouch))
 // @namespace    https://moveonwasd.github.io/kvanttouch/
-// @version      2.9.13
+// @version      2.9.14
 // @description  Мост для синхронизации AlfaCRM, ERP Квантастика, Контур.Толк и Битрикс24 в едином интерфейсе ((квантtouch))
 // @author       Kvantastica
 // @updateURL    https://moveonwasd.github.io/kvanttouch/kvanttouch.user.js
@@ -32,7 +32,7 @@
     'use strict';
 
     const host = window.location.hostname;
-    const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info.script) ? GM_info.script.version : '2.9.13';
+    const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info.script) ? GM_info.script.version : '2.9.14';
     const STORE_KEY = 'kvant_touch_store_v2';
 
     const CRM_BASE = 'https://codeclassonline.s20.online';
@@ -1817,17 +1817,18 @@
                 const origFetch = pageWin.fetch.bind(pageWin);
                 pageWin.fetch = function (input, init) {
                     try {
-                        const h = init?.headers;
-                        if (h) {
+                        const headerSources = [init?.headers, (input && typeof input === 'object') ? input.headers : null];
+                        for (const h of headerSources) {
+                            if (!h) continue;
                             if (typeof h.get === 'function') {
                                 const a = h.get('authorization') || h.get('Authorization');
-                                if (a) saveTalkAuth(a, 0, 'fetch');
+                                if (a) { saveTalkAuth(a, 0, 'fetch'); break; }
                             } else if (Array.isArray(h)) {
                                 const pair = h.find(([nk]) => String(nk).toLowerCase() === 'authorization');
-                                if (pair) saveTalkAuth(pair[1], 0, 'fetch');
+                                if (pair) { saveTalkAuth(pair[1], 0, 'fetch'); break; }
                             } else if (typeof h === 'object') {
                                 const key = Object.keys(h).find((nk) => nk.toLowerCase() === 'authorization');
-                                if (key) saveTalkAuth(h[key], 0, 'fetch');
+                                if (key) { saveTalkAuth(h[key], 0, 'fetch'); break; }
                             }
                         }
                     } catch (e) {}
