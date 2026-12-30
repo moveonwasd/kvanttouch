@@ -5,7 +5,7 @@
 (() => {
   'use strict';
 
-  const REQUIRED_SCRIPT_VERSION = '2.9.8';
+  const REQUIRED_SCRIPT_VERSION = '2.9.9';
   const B24_CHAT_SUPPORT = 'chat2915753'; // Поддержка: педагоги и админы
   const B24_CHAT_ZERO = 'chat2916055';    // Поддержка: новые клиенты + нулевые уроки
   const B24_CHAT_SEARCH = 'chat5284931';  // Поиск учеников(преподаватели)
@@ -185,7 +185,7 @@
     if (rec.createdDate && l.startMin != null) {
       const d = new Date(rec.createdDate);
       if (!Number.isNaN(d.getTime())) {
-        const recMin = d.getHours() * 60 + d.getMinutes();
+        const recMin = getMskMinutes(d);
         const diffStart = Math.abs(recMin - l.startMin);
         if (diffStart <= 25) score += 6;
         else if (diffStart <= 65) score += 3;
@@ -196,9 +196,7 @@
   }
 
   function formatRecTime(iso) {
-    const d = new Date(iso);
-    if (Number.isNaN(d.getTime())) return '';
-    return d.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
+    return formatMskTime(iso);
   }
 
   function buildRecSelectOptionsHtml(l, currentUrl) {
@@ -285,6 +283,10 @@
     if (mySeq !== recPickerState.seq || !recPickerState.open || recPickerState.lessonId !== lessonId) return;
     recPickerState.loading = false;
     if (!res?.ok) {
+      if (res?.authRequired && lastPayload && lastPayload.talkAuthOk !== false) {
+        lastPayload.talkAuthOk = false;
+        renderSystemNotices();
+      }
       if (!silent || !recPickerState.items.length) {
         recPickerState.error = res?.error || 'Не удалось загрузить записи из Контур.Толка';
       }
@@ -403,10 +405,59 @@
     return `<i class="${cls} icon icon-${size}" aria-hidden="true"></i>`;
   }
 
+  const SCHOOL_TZ = 'Europe/Moscow';
+  const mskPartsFmt = new Intl.DateTimeFormat('en-CA', {
+    timeZone: SCHOOL_TZ,
+    year: 'numeric', month: '2-digit', day: '2-digit',
+    hour: '2-digit', minute: '2-digit', second: '2-digit',
+    hourCycle: 'h23'
+  });
+
+  function getMskParts(input = new Date()) {
+    const d = input instanceof Date ? input : new Date(input);
+    const parts = {};
+    for (const p of mskPartsFmt.formatToParts(d)) {
+      if (p.type !== 'literal') parts[p.type] = Number(p.value);
+    }
+    return {
+      year: parts.year,
+      month: parts.month,
+      day: parts.day,
+      hour: parts.hour === 24 ? 0 : parts.hour,
+      minute: parts.minute,
+      second: parts.second
+    };
+  }
+
+  function getMskIsoDate(input = new Date()) {
+    const p = getMskParts(input);
+    const pad = (n) => String(n).padStart(2, '0');
+    return `${p.year}-${pad(p.month)}-${pad(p.day)}`;
+  }
+
+  function getMskMinutes(input = new Date()) {
+    const p = getMskParts(input);
+    return p.hour * 60 + p.minute;
+  }
+
+  function formatMskTime(input) {
+    const d = input instanceof Date ? input : new Date(input);
+    if (Number.isNaN(d.getTime())) return '';
+    return d.toLocaleTimeString('ru-RU', { timeZone: SCHOOL_TZ, hour: '2-digit', minute: '2-digit' });
+  }
+
+  function formatMskDateTime(input = new Date()) {
+    const d = input instanceof Date ? input : new Date(input);
+    if (Number.isNaN(d.getTime())) return '';
+    return d.toLocaleString('ru-RU', {
+      timeZone: SCHOOL_TZ,
+      day: '2-digit', month: 'short', year: 'numeric',
+      hour: '2-digit', minute: '2-digit'
+    });
+  }
+
   function getTodayISO() {
-    const d = new Date();
-    const p = (n) => String(n).padStart(2, '0');
-    return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+    return getMskIsoDate();
   }
 
   function formatShortDate(iso) {
@@ -1082,8 +1133,7 @@
     const result = [];
     const warningsList = [];
 
-    const now = new Date();
-    const nowMin = now.getHours() * 60 + now.getMinutes();
+    const nowMin = getMskMinutes();
 
     for (const crm of crmItems) {
       // Find matching ERP candidates on dateStr
@@ -1361,9 +1411,18 @@
     );
     if (allSystemsOk) {
       const activeWarnIds = new Set(warningsList.map((w) => w.id));
+      const isTicketWarnStillActive = (sourceWarningId) => {
+        if (activeWarnIds.has(sourceWarningId)) return true;
+        if (sourceWarningId.startsWith('roster_mismatch:')) {
+          const parts = sourceWarningId.split(':');
+          const rawId = String(parts[1] || '').replace(/^crm-/, '');
+          if (rawId && activeWarnIds.has(`roster_mismatch:${rawId}:`)) return true;
+        }
+        return false;
+      };
       let changed = false;
       store.tickets.forEach((t) => {
-        if (t.status === 'open' && t.sourceWarningId && t.date === dateStr && !activeWarnIds.has(t.sourceWarningId)) {
+        if (t.status === 'open' && t.sourceWarningId && t.date === dateStr && !isTicketWarnStillActive(t.sourceWarningId)) {
           t.status = 'resolved';
           t.resolvedAt = Date.now();
           changed = true;
@@ -1410,7 +1469,23 @@
   function getOpenTicketWarningIds() {
     const out = new Set();
     for (const t of (store.tickets || [])) {
-      if (t.status === 'open' && t.sourceWarningId) out.add(t.sourceWarningId);
+      if (t.status === 'open' && t.sourceWarningId) {
+        out.add(t.sourceWarningId);
+        // Backwards compatibility for per-student roster_mismatch tickets:
+        // hide the parent lesson warning if that student is the only mismatch
+        if (t.sourceWarningId.startsWith('roster_mismatch:')) {
+          const parts = t.sourceWarningId.split(':');
+          const rawId = String(parts[1] || '').replace(/^crm-/, '');
+          if (rawId && parts.length >= 3 && parts[2]) {
+            const lesson = lessons.find((x) => String(x.crm?.crmId || '') === rawId || x.id === parts[1]);
+            if (lesson) {
+              const hasErpRoster = Boolean(lesson.erp?.detail?.students?.length > 0);
+              const mismatchCount = lesson.students.filter((s) => (!s.inCrm && s.inErp) || (hasErpRoster && s.inCrm && !s.inErp)).length;
+              if (mismatchCount <= 1) out.add(`roster_mismatch:${rawId}:`);
+            }
+          }
+        }
+      }
     }
     return out;
   }
@@ -1569,8 +1644,7 @@
       return;
     }
 
-    const now = new Date();
-    const nowMin = now.getHours() * 60 + now.getMinutes();
+    const nowMin = getMskMinutes();
     const isToday = selectedDate === getTodayISO();
     const html = [];
 
@@ -2232,8 +2306,7 @@
     const hasErp = Boolean(l.erp);
     const hasMaterials = Boolean(l.erp?.detail?.hasMaterials);
     const hasPres = Boolean(l.erp?.detail?.presentationUrl);
-    const now = new Date();
-    const nowMin = now.getHours() * 60 + now.getMinutes();
+    const nowMin = getMskMinutes();
     const isActive = l.viewMode === 'active';
     const isEnded = l.date < getTodayISO() || (l.date === getTodayISO() && nowMin >= l.endMin);
     const canConduct = l.crm && l.status === '1' && (isActive || isEnded);
@@ -2754,6 +2827,12 @@
     if (!l || !st) return;
     const onlyInErp = !st.inCrm ? [st.name] : [];
     const onlyInCrm = st.inCrm && !st.inErp ? [st.name] : [];
+    const hasErpRoster = Boolean(l.erp?.detail?.students?.length > 0);
+    const mismatchStudents = l.students.filter((s) => (!s.inCrm && s.inErp) || (hasErpRoster && s.inCrm && !s.inErp));
+    const baseId = l.crm?.crmId || l.erp?.scheduleId || l.id;
+    const sourceWarningId = mismatchStudents.length <= 1
+      ? `roster_mismatch:${baseId}:`
+      : `roster_mismatch:${baseId}:${st.name}`;
     openNewTicketModal({
       type: 'roster_mismatch',
       group: l.entityName,
@@ -2762,7 +2841,7 @@
       date: l.date,
       onlyInErp,
       onlyInCrm,
-      sourceWarningId: `roster_mismatch:${l.crm?.crmId || l.erp?.scheduleId || l.id}:${st.name}`
+      sourceWarningId
     });
   }
 
@@ -2941,7 +3020,7 @@
           self: false,
           author: usersMap[String(m.author_id)] || 'Поддержка',
           text: String(m.text || ''),
-          time: dt.toLocaleString('ru-RU', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' })
+          time: formatMskDateTime(dt)
         };
       });
   }
@@ -3196,7 +3275,7 @@
     isLoading = true;
     lastLoadError = null;
     renderLessons();
-    callBridge('FETCH_TODAY', { date: reqDate, horizonDays: 1 }, 45000).then((res) => {
+    callBridge('FETCH_TODAY', { date: reqDate, horizonDays: 1, talkUrl: store.settings.talkUrl }, 45000).then((res) => {
       if (mySeq !== fetchSeq || reqDate !== selectedDate) return;
       lastVisibleFetchAt = Date.now();
       isLoading = false;
@@ -3701,8 +3780,7 @@
       const nobodyCame = activeCrm.length > 0 && absent.length === activeCrm.length;
       const isIndiv = l.type === 'individual' || activeCrm.length === 1;
       const isZero = isZeroLessonText(l.title) || isZeroLessonText(l.erp?.lessonTitle) || isZeroLessonText(l.entityName) || isZeroLessonText(l.crm?.title) || isZeroLessonText(l.crm?.topic);
-      const nowObj = new Date();
-      const nowMin = nowObj.getHours() * 60 + nowObj.getMinutes();
+      const nowMin = getMskMinutes();
       if (!isZero && l.date === getTodayISO() && nowMin < l.startMin + 5) {
         const readyMin = l.startMin + 5;
         const readyStr = `${String(Math.floor(readyMin / 60) % 24).padStart(2, '0')}:${String(readyMin % 60).padStart(2, '0')}`;
@@ -3778,7 +3856,7 @@
             return;
           }
           const b24MessageId = res.data?.result || null;
-          const nowStr = new Date().toLocaleString('ru-RU', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+          const nowStr = formatMskDateTime();
           store.absentPosts = store.absentPosts || {};
           const existingPost = store.absentPosts[l.id];
           if (existingPost) {
@@ -3852,8 +3930,7 @@
     cancelLessonAction: (lessonId) => {
       const l = lessons.find((x) => x.id === lessonId);
       if (!l?.crm || pendingActions.has(`cancel-${lessonId}`)) return;
-      const now = new Date();
-      const nowMin = now.getHours() * 60 + now.getMinutes();
+      const nowMin = getMskMinutes();
       const erpCanClose = Boolean(l.erp && l.erp.lifecycleState !== 'completed' && !l.erp.endAt && l.erp.detail?.selfServiceAllowed !== false);
       const willCloseErp = erpCanClose && (Boolean(l.erp.flag) || l.date < getTodayISO() || nowMin >= l.startMin);
       const presentCount = l.students.filter((st) => st.inCrm && getStudentDraft(l, st).present).length;
@@ -4263,7 +4340,7 @@
       const origLesson = d.extra?.lesson || null;
       const isZero = isZeroLessonText(d.group) || isZeroLessonText(origLesson?.title) || isZeroLessonText(origLesson?.erp?.lessonTitle) || isZeroLessonText(origLesson?.crm?.title) || isZeroLessonText(origLesson?.crm?.topic);
       const dialogId = isZero ? B24_CHAT_ZERO : B24_CHAT_SUPPORT;
-      const nowStr = new Date().toLocaleString('ru-RU', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+      const nowStr = formatMskDateTime();
       let b24MessageId = null;
 
       if (d.sourceWarningId || (d.type && d.group)) {
@@ -4366,7 +4443,7 @@
           return;
         }
         const b24Id = res?.data?.result ? String(res.data.result) : undefined;
-        const nowStr = new Date().toLocaleString('ru-RU', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+        const nowStr = formatMskDateTime();
         post.messages = post.messages || [];
         post.messages.push({ b24Id, self: true, author: 'Вы', text, time: nowStr });
         persistStore();
@@ -4406,7 +4483,7 @@
           return;
         }
         const b24Id = res?.data?.result ? String(res.data.result) : undefined;
-        const nowStr = new Date().toLocaleString('ru-RU', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+        const nowStr = formatMskDateTime();
         t.messages.push({ b24Id, self: true, author: 'Вы', text, time: nowStr });
         persistStore();
         refreshTopModal(`chat-${t.id}`, (p) => { p.innerHTML = buildTicketChatHtml(t); });
@@ -4512,9 +4589,8 @@
   async function checkAutoStartErp() {
     if (!bridgeConnected || document.visibilityState !== 'visible' || selectedDate !== getTodayISO()) return;
     if (erpLivePollPausedForAuth) return;
-    const now = new Date();
-    const nowMs = now.getTime();
-    const nowMin = now.getHours() * 60 + now.getMinutes();
+    const nowMs = Date.now();
+    const nowMin = getMskMinutes(nowMs);
     for (const l of lessons) {
       if (!l.crm || l.status !== '1' || !l.erp) continue;
       const sid = l.erp.scheduleId;
@@ -4575,12 +4651,12 @@
       document.querySelectorAll('.lesson-logo-svg').forEach(renderBlockySvg);
     }).catch(() => {});
 
-    let lastRenderedMinute = new Date().getMinutes();
+    let lastRenderedMinute = getMskMinutes();
     setInterval(() => {
       if (document.visibilityState !== 'visible') return;
-      const now = new Date();
-      if (now.getMinutes() === lastRenderedMinute) return;
-      lastRenderedMinute = now.getMinutes();
+      const nowMin = getMskMinutes();
+      if (nowMin === lastRenderedMinute) return;
+      lastRenderedMinute = nowMin;
       if (lastPayload && selectedDate === getTodayISO()) {
         buildLessonsAndWarnings(lastPayload);
         renderAll();
@@ -4596,7 +4672,6 @@
         const lid = m.id.slice('lesson-'.length);
         const l = lessons.find((x) => x.id === lid);
         if (!l) return;
-        const nowMin = now.getHours() * 60 + now.getMinutes();
         const isNowActive = l.status === '1' && selectedDate === getTodayISO() && nowMin >= l.startMin && nowMin < l.endMin;
         if (isNowActive && l.viewMode !== 'active') {
           l.viewMode = 'active';
