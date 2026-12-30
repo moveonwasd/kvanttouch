@@ -137,6 +137,7 @@
     manual: false,
     loading: false,
     error: null,
+    authRequired: false,
     items: [],
     openedAt: 0,
     timer: null,
@@ -163,6 +164,7 @@
     recPickerState.manual = false;
     recPickerState.loading = false;
     recPickerState.error = null;
+    recPickerState.authRequired = false;
     recPickerState.items = [];
     recPickerState.openedAt = 0;
     recPickerState.lastHtml = '';
@@ -201,7 +203,7 @@
 
   function buildRecSelectOptionsHtml(l, currentUrl) {
     const opts = [];
-    const talkNotAuthed = lastPayload?.talkAuthOk === false;
+    const talkNotAuthed = lastPayload?.talkAuthOk === false || recPickerState.authRequired;
     if (talkNotAuthed) {
       if (currentUrl) {
         opts.push(`<option value="url:${esc(currentUrl)}" selected>${esc(recPickerState.labels[currentUrl] || currentUrl)}</option>`);
@@ -255,7 +257,7 @@
         recPickerState.lastHtml = nextHtml;
         sel.innerHTML = nextHtml;
       }
-      sel.disabled = lastPayload?.talkAuthOk === false;
+      sel.disabled = lastPayload?.talkAuthOk === false || recPickerState.authRequired;
     }
   }
 
@@ -293,7 +295,11 @@
     if (mySeq !== recPickerState.seq || !recPickerState.open || recPickerState.lessonId !== lessonId) return;
     recPickerState.loading = false;
     if (!res?.ok) {
-      if (!silent || !recPickerState.items.length) {
+      if (res?.authRequired) {
+        recPickerState.authRequired = true;
+        recPickerState.error = null;
+      } else if (!silent || !recPickerState.items.length) {
+        recPickerState.authRequired = false;
         recPickerState.error = res?.error || 'Не удалось загрузить записи из Контур.Толка';
       }
       updateRecPickerDom(lessonId, false);
@@ -325,7 +331,7 @@
     }
     const optsHtml = buildRecSelectOptionsHtml(l, currentUrl);
     recPickerState.lastHtml = optsHtml;
-    const talkNotAuthed = lastPayload?.talkAuthOk === false;
+    const talkNotAuthed = lastPayload?.talkAuthOk === false || recPickerState.authRequired;
     return `
       <div class="expanded-footer-comment">
         <label class="field-label" for="rec-picker-select">Ссылка на запись</label>
