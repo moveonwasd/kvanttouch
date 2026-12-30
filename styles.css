@@ -419,6 +419,14 @@ textarea:focus-visible {
   text-decoration: none;
   transition: background var(--t-fast), transform var(--t-fast);
 }
+.system-notice.normal {
+  background: var(--accent-purple);
+  color: var(--ink-white);
+}
+.system-notice.normal :focus-visible {
+  outline: 2px solid rgba(246, 233, 255, 0.75);
+  outline-offset: 2px;
+}
 .system-notice strong {
   font-weight: 700;
 }
