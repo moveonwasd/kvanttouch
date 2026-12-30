@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         ((квантtouch))
 // @namespace    https://moveonwasd.github.io/kvanttouch/
-// @version      2.9.8
+// @version      2.9.9
 // @description  Мост для синхронизации AlfaCRM, ERP Квантастика, Контур.Толк и Битрикс24 в едином интерфейсе ((квантtouch))
 // @author       Kvantastica
 // @updateURL    https://moveonwasd.github.io/kvanttouch/kvanttouch.user.js
@@ -32,7 +32,7 @@
     'use strict';
 
     const host = window.location.hostname;
-    const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info.script) ? GM_info.script.version : '2.9.8';
+    const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info.script) ? GM_info.script.version : '2.9.9';
     const STORE_KEY = 'kvant_touch_store_v2';
 
     const CRM_BASE = 'https://codeclassonline.s20.online';
@@ -57,12 +57,19 @@
                     },
                     onload: (res) => {
                         const finalUrl = res.finalUrl || options.url;
+                        const finalUrlLow = String(finalUrl).toLowerCase();
                         const text = (res.responseText || '').trim();
                         const looksLikeLogin =
-                            finalUrl.includes('/login') ||
-                            finalUrl.includes('/auth') ||
+                            finalUrlLow.includes('/login') ||
+                            finalUrlLow.includes('/signin') ||
+                            finalUrlLow.includes('/log-in') ||
+                            finalUrlLow.includes('/auth') ||
+                            finalUrlLow.includes('auth.kontur') ||
+                            finalUrlLow.includes('passport.') ||
+                            res.status === 302 ||
                             res.status === 401 ||
                             res.status === 419 ||
+                            (Boolean(options.treat403AsAuth) && res.status === 403) ||
                             (options.expectJson && text.startsWith('<'));
 
                         if (looksLikeLogin) {
@@ -108,8 +115,29 @@
         return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
     }
 
+    const SCHOOL_TZ = 'Europe/Moscow';
+    const mskDatePartsFmt = new Intl.DateTimeFormat('en-CA', {
+        timeZone: SCHOOL_TZ,
+        year: 'numeric', month: '2-digit', day: '2-digit',
+        hourCycle: 'h23'
+    });
+
+    function getMskIsoDate(input = new Date()) {
+        const d = input instanceof Date ? input : new Date(input);
+        if (Number.isNaN(d.getTime())) return '';
+        const parts = {};
+        for (const p of mskDatePartsFmt.formatToParts(d)) {
+            if (p.type !== 'literal') parts[p.type] = p.value;
+        }
+        return `${parts.year}-${parts.month}-${parts.day}`;
+    }
+
     function parseIsoDate(str) {
-        if (!str) return new Date();
+        if (!str) {
+            const msk = getMskIsoDate(new Date());
+            const [y, m, d] = msk.split('-').map(Number);
+            return new Date(y, m - 1, d);
+        }
         const [y, m, d] = str.split('-').map(Number);
         return new Date(y, m - 1, d);
     }
@@ -524,7 +552,29 @@
         return res;
     }
 
-    async function fetchScheduleData(dateStr, horizonDays = 1) {
+    async function checkTalkAuth(talkUrl) {
+        if (!talkUrl) return null;
+        let talkOrigin = null;
+        try {
+            const u = new URL(String(talkUrl).trim());
+            if (u.protocol === 'https:' && (u.hostname === 'ktalk.ru' || u.hostname.endsWith('.ktalk.ru'))) {
+                talkOrigin = u.origin;
+            }
+        } catch (e) {}
+        if (!talkOrigin) return null;
+        const res = await gmRequest({
+            url: `${talkOrigin}/api/recordings?skip=0&top=1&initiator=true`,
+            expectJson: true,
+            treat403AsAuth: true,
+            timeout: 8000,
+            headers: { 'Accept': 'application/json' }
+        });
+        if (res.authRequired || res.status === 401 || res.status === 403) return false;
+        if (res.ok) return true;
+        return null;
+    }
+
+    async function fetchScheduleData(dateStr, horizonDays = 1, talkUrl = '') {
         const d = parseIsoDate(dateStr);
         const today = formatIsoDate(d);
         const endDate = new Date(d);
@@ -534,15 +584,17 @@
         const csrf = await getErpCsrfToken(false);
         const erpListHdrs = { ...erpHeaders, ...(csrf ? { 'X-CSRF-TOKEN': csrf } : {}) };
 
-        let [crm, erpStudy, erpArchive] = await Promise.all([
+        let [crm, erpStudy, erpArchive, talkAuthOk] = await Promise.all([
             gmRequest({
                 url: `${CRM_BASE}/teacher/1/calendar/fetch?start=${today}&end=${rangeEnd}&page=1`,
                 expectJson: true,
+                treat403AsAuth: true,
                 validate: isCrmValid,
                 headers: crmHeaders
             }),
             fetchAllErpPages(`${ERP_BASE}/api/admin/teacher/study`, (last) => (last.date_start || '').slice(0, 10) > rangeEnd, erpListHdrs),
-            fetchAllErpPages(`${ERP_BASE}/api/admin/teacher/study/archive`, (last) => (last.date_start || '').slice(0, 10) < today, erpListHdrs)
+            fetchAllErpPages(`${ERP_BASE}/api/admin/teacher/study/archive`, (last) => (last.date_start || '').slice(0, 10) < today, erpListHdrs),
+            checkTalkAuth(talkUrl)
         ]);
 
         if ((!erpStudy.ok && erpStudy.authRequired) || (!erpArchive.ok && erpArchive.authRequired)) {
@@ -618,7 +670,8 @@
             erpStudy,
             erpArchive,
             popovers,
-            details
+            details,
+            talkAuthOk
         };
     }
 
@@ -1110,7 +1163,7 @@
                 send('STORE_SAVED', { ok: true }, requestId);
             } else if (type === 'FETCH_TODAY') {
                 try {
-                    send('TODAY_DATA', await fetchScheduleData(payload?.date, payload?.horizonDays), requestId);
+                    send('TODAY_DATA', await fetchScheduleData(payload?.date, payload?.horizonDays, payload?.talkUrl), requestId);
                 } catch (err) {
                     console.error('[kvanttouch] FETCH_TODAY failed:', err);
                     send('TODAY_DATA', { ok: false, error: `Ошибка скрипта: ${err?.message || err}` }, requestId);
@@ -1195,12 +1248,7 @@
                     if (u.protocol === 'https:' && u.hostname.endsWith('.ktalk.ru')) talkOrigin = u.origin;
                 } catch (e) {}
                 const targetDate = /^\d{4}-\d{2}-\d{2}$/.test(String(payload?.date || '')) ? String(payload.date) : '';
-                const toLocalISO = (iso) => {
-                    const d = new Date(iso);
-                    if (Number.isNaN(d.getTime())) return '';
-                    const p = (n) => String(n).padStart(2, '0');
-                    return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
-                };
+                const toLocalISO = (iso) => getMskIsoDate(iso);
                 const jsonHdr = { 'Accept': 'application/json' };
                 const [mineRes, allRes] = await Promise.all([
                     gmRequest({ url: `${talkOrigin}/api/recordings?skip=0&top=50&initiator=true`, expectJson: true, headers: jsonHdr }),
