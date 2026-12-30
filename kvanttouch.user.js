@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         ((квантtouch))
 // @namespace    https://moveonwasd.github.io/kvanttouch/
-// @version      2.9.16
+// @version      2.9.17
 // @description  Мост для синхронизации AlfaCRM, ERP Квантастика, Контур.Толк и Битрикс24 в едином интерфейсе ((квантtouch))
 // @author       Kvantastica
 // @updateURL    https://moveonwasd.github.io/kvanttouch/kvanttouch.user.js
@@ -32,7 +32,7 @@
     'use strict';
 
     const host = window.location.hostname;
-    const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info.script) ? GM_info.script.version : '2.9.16';
+    const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info.script) ? GM_info.script.version : '2.9.17';
     const STORE_KEY = 'kvant_touch_store_v2';
 
     const CRM_BASE = 'https://codeclassonline.s20.online';
@@ -1730,7 +1730,7 @@
         if (hash.includes('kvant_sync=')) {
             const rawHash = hash.split('kvant_sync=')[1];
             try { history.replaceState(null, '', window.location.pathname + window.location.search); } catch (e) {}
-            (async () => {
+            const runSync = async () => {
                 try {
                     const req = JSON.parse(decodeURIComponent(rawHash));
                     const pending = GM_getValue('kvant_erp_req_v3', null);
@@ -1749,7 +1749,12 @@
                 } finally {
                     setTimeout(() => { try { window.close(); } catch (e) {} }, 120);
                 }
-            })();
+            };
+            if (document.readyState === 'loading') {
+                document.addEventListener('DOMContentLoaded', runSync, { once: true });
+            } else {
+                runSync();
+            }
         } else {
             GM_addValueChangeListener('kvant_erp_req_v3', (name, oldVal, newVal, remote) => {
                 if (!remote || !newVal?.reqId) return;
@@ -1773,14 +1778,15 @@
             if (!authValue || typeof authValue !== 'string' || !/^Bearer\s+\S+/i.test(authValue.trim())) return;
             const prev = GM_getValue(TALK_AUTH_KEY, null);
             const cleanAuth = authValue.trim();
-            if (prev && prev.origin === window.location.origin && prev.auth === cleanAuth && prev.expiresAt === expiresAt) return;
+            const nextExp = (Number(expiresAt) || 0) || (prev && prev.origin === window.location.origin && prev.auth === cleanAuth ? Number(prev.expiresAt || 0) : 0);
+            if (prev && prev.origin === window.location.origin && prev.auth === cleanAuth && Number(prev.expiresAt || 0) === nextExp) return;
             GM_setValue(TALK_AUTH_KEY, {
                 origin: window.location.origin,
                 auth: cleanAuth,
-                expiresAt: Number(expiresAt) || 0,
+                expiresAt: nextExp,
                 capturedAt: Date.now()
             });
-            console.log('[kvanttouch] ktalk auth captured via', source, { hasExp: Boolean(expiresAt) });
+            console.log('[kvanttouch] ktalk auth captured via', source, { hasExp: Boolean(nextExp) });
         };
         const scanStorageObj = (storage, storageName) => {
             try {
