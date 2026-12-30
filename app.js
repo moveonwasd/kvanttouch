@@ -1,5 +1,5 @@
 /* ============================================================================
-   ((квантtouch)) v2.9.23 — Core Controller
+   ((квантtouch)) v2.9.24 — Core Controller
    ============================================================================ */
 
 (() => {
@@ -1599,6 +1599,24 @@
     box.innerHTML = items.join('');
   }
 
+  function isB24ChatAccessError(res) {
+    const combined = `${res?.error || ''} ${res?.data?.error || ''} ${res?.data?.error_description || ''}`.toLowerCase();
+    return /(access_error|dialog_not_found|chat_access|not_in_chat|empty_dialog|доступ|нет в чате|не найден чат|you are not in|no access)/i.test(combined);
+  }
+
+  async function handleB24SendError(res, msgText) {
+    let copied = false;
+    try { await navigator.clipboard.writeText(msgText); copied = true; } catch (e) {}
+    if (isB24ChatAccessError(res)) {
+      openInfoModal(
+        'Нет доступа к чату Битрикс24',
+        `Вас нет в этом чате в Битрикс24 — обратитесь к своему старшему преподавателю.${copied ? '\n\nТекст сообщения скопирован в буфер.' : ''}`
+      );
+      return;
+    }
+    showToast(`Не удалось отправить в Б24 (${res?.error || 'ошибка'})${copied ? ' — текст скопирован в буфер' : ''}`);
+  }
+
   function renderCardWarnings(warnings) {
     if (!warnings || warnings.length === 0) return '';
     // Sort urgent first
@@ -1609,7 +1627,7 @@
     const badges = visible.map((w) => {
       const cls = w.level === 'urgent' ? 'urgent' : 'normal';
       const ic = w.level === 'urgent' ? 'hex-alert' : 'tri-alert';
-      return `<button class="warn-badge ${cls}" onclick="event.stopPropagation();openNewTicketFromWarning('${esc(w.id)}')">${icon(ic)}<span>${esc(w.text)}</span></button>`;
+      return `<button class="warn-badge ${cls}" data-warn-ticket="${esc(w.id)}">${icon(ic)}<span>${esc(w.text)}</span></button>`;
     });
     if (extra > 0) {
       badges.push(`<span class="warn-badge more static">+${extra}</span>`);
@@ -1723,11 +1741,11 @@
       if (!isPast) {
         const btns = [];
         if (hasErp && hasMaterials) {
-          btns.push(`<button class="card-action-btn" title="Материалы урока" aria-label="Материалы урока" onclick="event.stopPropagation();openLessonMaterials('${esc(l.id)}')">${icon('doc', 'action')}</button>`);
+          btns.push(`<button class="card-action-btn" title="Материалы урока" aria-label="Материалы урока" data-lesson-materials="${esc(l.id)}">${icon('doc', 'action')}</button>`);
         }
-        btns.push(`<button class="card-action-btn" title="Скопировать название записи и войти в конференцию" aria-label="Скопировать название записи и войти в конференцию" onclick="event.stopPropagation();startTalkRecording('${esc(l.id)}')">${icon('video', 'action')}</button>`);
+        btns.push(`<button class="card-action-btn" title="Скопировать название записи и войти в конференцию" aria-label="Скопировать название записи и войти в конференцию" data-lesson-talk="${esc(l.id)}">${icon('video', 'action')}</button>`);
         if (hasErp && hasPres) {
-          btns.push(`<button class="card-action-btn" title="Презентация" aria-label="Презентация" onclick="event.stopPropagation();openLessonPresentation('${esc(l.id)}')">${icon('pres', 'action')}</button>`);
+          btns.push(`<button class="card-action-btn" title="Презентация" aria-label="Презентация" data-lesson-pres="${esc(l.id)}">${icon('pres', 'action')}</button>`);
         }
         actionIcons = `<div class="card-action-icons">${btns.join('')}</div>`;
       }
@@ -1752,7 +1770,7 @@
         : 0;
 
       html.push(`
-        <article class="${classes.join(' ')}" tabindex="0" role="button" onclick="openLessonModal('${esc(l.id)}')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();openLessonModal('${esc(l.id)}')}">
+        <article class="${classes.join(' ')}" tabindex="0" role="button" data-open-lesson="${esc(l.id)}">
           <div class="lesson-card-main">
             <div class="lesson-card-left">
               <svg class="lesson-logo-svg" data-course="${esc(l.course)}" data-num="${esc(l.num)}" data-color="${logoColor}" data-width="78"></svg>
@@ -2405,8 +2423,8 @@
       const streakChip = st.streak > 0 ? `<span class="meta-chip">${icon('flame')}<span>${st.streak}</span></span>` : '';
       const pauseChip = st.paused ? `<span class="meta-chip">${icon('snow')}<span>Заморозка</span></span>` : '';
       const mismatchChip = erpRosterLoaded && !st.inErp
-        ? `<button class="warn-badge normal" type="button" onclick="openRosterTicketForStudent('${esc(l.id)}','${esc(st.cid)}')">${icon('tri-alert')}<span>Нет в ERP</span></button>`
-        : (!st.inCrm ? `<button class="warn-badge normal" type="button" onclick="openRosterTicketForStudent('${esc(l.id)}','${esc(st.cid)}')">${icon('tri-alert')}<span>Нет в CRM</span></button>` : '');
+        ? `<button class="warn-badge normal" type="button" data-roster-lesson="${esc(l.id)}" data-roster-cid="${esc(st.cid)}">${icon('tri-alert')}<span>Нет в ERP</span></button>`
+        : (!st.inCrm ? `<button class="warn-badge normal" type="button" data-roster-lesson="${esc(l.id)}" data-roster-cid="${esc(st.cid)}">${icon('tri-alert')}<span>Нет в CRM</span></button>` : '');
 
       const kkInactive = !st.inErp || !st.connectedInErp;
       const kkTitle = kkInactive
@@ -2426,7 +2444,7 @@
           </div>
 
           <div class="kk-control ${kkInactive ? 'inactive' : ''}" title="${esc(kkTitle)}">
-            <button class="kk-value" ${kkInactive ? 'disabled' : ''} onclick="openKkModal('${esc(l.id)}','${esc(st.cid)}')" title="${esc(kkTitle)}">${kkSum}${kkDraft > 0 ? '*' : ''} кодкоин.</button>
+            <button class="kk-value" ${kkInactive ? 'disabled' : ''} data-open-kk-lesson="${esc(l.id)}" data-open-kk-cid="${esc(st.cid)}" title="${esc(kkTitle)}">${kkSum}${kkDraft > 0 ? '*' : ''} кодкоин.</button>
           </div>
 
           ${st.inCrm ? `
@@ -2436,7 +2454,7 @@
                 <option value="1" ${sd.reasonId === '1' ? 'selected' : ''}>Причина известна</option>
               `}
             </select>
-            <button class="note-btn ${sd.studentNote ? 'filled' : ''}" title="Примечание об ученике" aria-label="Примечание об ученике" onclick="openStudentNoteModal('${esc(l.id)}','${esc(st.cid)}')">
+            <button class="note-btn ${sd.studentNote ? 'filled' : ''}" title="Примечание об ученике" aria-label="Примечание об ученике" data-open-note-lesson="${esc(l.id)}" data-open-note-cid="${esc(st.cid)}">
               ${icon('comment', 'action')}
             </button>
             <input type="checkbox" class="kv-check" ${sd.present ? 'checked' : ''} onchange="toggleStudentPresent('${esc(l.id)}','${esc(st.cid)}',this.checked)" aria-label="Присутствие ${esc(st.name)}">
@@ -2527,9 +2545,9 @@
             if (wait5Min) {
               const readyMin = l.startMin + 5;
               const readyStr = `${String(Math.floor(readyMin / 60) % 24).padStart(2, '0')}:${String(readyMin % 60).padStart(2, '0')}`;
-              return `<button class="pill-btn ghost" type="button" disabled title="В канал «Поиск учеников(преподаватели)» можно отправлять спустя 5 минут от начала урока">${icon('chat')}<span>${absentBtnText} (с ${readyStr})</span></button>`;
+              return `<button id="absent-send-btn" class="pill-btn ghost" type="button" disabled data-absent-send="${esc(l.id)}" data-wait-until="${readyMin}" title="В канал «Поиск учеников(преподаватели)» можно отправлять спустя 5 минут от начала урока">${icon('chat')}<span>${absentBtnText} (с ${readyStr})</span></button>`;
             }
-            return `<button class="pill-btn white" type="button" onclick="sendAbsentList('${esc(l.id)}')">${icon('chat')}<span>${absentBtnText}</span></button>`;
+            return `<button id="absent-send-btn" class="pill-btn white" type="button" data-absent-send="${esc(l.id)}">${icon('chat')}<span>${absentBtnText}</span></button>`;
           })()}
         </div>` : ''}
         ${footerActions.length ? `<div class="expanded-footer-actions">${footerActions.join('')}</div>` : ''}
@@ -3917,8 +3935,7 @@
             params: { DIALOG_ID: dialogId, MESSAGE: msgText }
           });
           if (!res?.ok) {
-            try { await navigator.clipboard.writeText(msgText); } catch (e) {}
-            showToast(`Не удалось отправить в Б24 (${res?.error || 'ошибка'}) — скопировано в буфер`);
+            await handleB24SendError(res, msgText);
             return;
           }
           const b24MessageId = res.data?.result || null;
@@ -4441,9 +4458,7 @@
           params: { DIALOG_ID: dialogId, MESSAGE: msgText }
         });
         if (!res?.ok) {
-          let copied = false;
-          try { await navigator.clipboard.writeText(msgText); copied = true; } catch (e) {}
-          showToast(`Не удалось отправить в Б24 (${res?.error || 'ошибка'})${copied ? ' — текст скопирован в буфер' : ''}`);
+          await handleB24SendError(res, msgText);
           return;
         }
         b24MessageId = res.data?.result || null;
@@ -4503,9 +4518,7 @@
           params: { DIALOG_ID: post.dialogId, MESSAGE: text, ...(post.messageId ? { REPLY_ID: post.messageId } : {}) }
         });
         if (!res?.ok) {
-          let copied = false;
-          try { await navigator.clipboard.writeText(text); copied = true; } catch (e) {}
-          showToast(`Не удалось отправить в Б24 (${res?.error || 'ошибка'})${copied ? ' — текст скопирован в буфер' : ''}`);
+          await handleB24SendError(res, text);
           return;
         }
         const b24Id = res?.data?.result ? String(res.data.result) : undefined;
@@ -4543,9 +4556,7 @@
           params: { DIALOG_ID: t.b24DialogId, MESSAGE: text, ...(t.b24MessageId ? { REPLY_ID: t.b24MessageId } : {}) }
         });
         if (!res?.ok) {
-          let copied = false;
-          try { await navigator.clipboard.writeText(text); copied = true; } catch (e) {}
-          showToast(`Не удалось отправить в Б24 (${res?.error || 'ошибка'})${copied ? ' — текст скопирован в буфер' : ''}`);
+          await handleB24SendError(res, text);
           return;
         }
         const b24Id = res?.data?.result ? String(res.data.result) : undefined;
@@ -4743,6 +4754,17 @@
           l.viewMode = 'active';
           if (!userTyping) rerenderExpandedLesson(lid);
         }
+        // Auto-unlock "Отправить список отсутствующих (с ЧЧ:ММ)" in-place once startMin + 5 MSK arrives
+        const absentBtn = m.layer.querySelector('#absent-send-btn[data-wait-until]');
+        if (absentBtn && selectedDate === getTodayISO() && nowMin >= Number(absentBtn.dataset.waitUntil)) {
+          absentBtn.disabled = false;
+          absentBtn.removeAttribute('data-wait-until');
+          absentBtn.removeAttribute('title');
+          absentBtn.classList.remove('ghost');
+          absentBtn.classList.add('white');
+          const labelSpan = absentBtn.querySelector('span');
+          if (labelSpan) labelSpan.textContent = 'Отправить список отсутствующих';
+        }
         if (l.viewMode !== 'active') return;
         const timerEl = m.layer.querySelector('.expanded-footer-remaining');
         if (timerEl) {
@@ -4817,11 +4839,66 @@
       const extCard = e.target.closest?.('[data-open-external]');
       if (extCard) {
         openExternal(extCard.dataset.openExternal || '', extCard.dataset.openMode || 'tab');
+        return;
+      }
+      const warnBtn = e.target.closest?.('[data-warn-ticket]');
+      if (warnBtn) {
+        e.stopPropagation();
+        openNewTicketFromWarning(warnBtn.dataset.warnTicket || '');
+        return;
+      }
+      const matBtn = e.target.closest?.('[data-lesson-materials]');
+      if (matBtn) {
+        e.stopPropagation();
+        window.openLessonMaterials(matBtn.dataset.lessonMaterials || '');
+        return;
+      }
+      const talkBtn = e.target.closest?.('[data-lesson-talk]');
+      if (talkBtn) {
+        e.stopPropagation();
+        window.startTalkRecording(talkBtn.dataset.lessonTalk || '');
+        return;
+      }
+      const presBtn = e.target.closest?.('[data-lesson-pres]');
+      if (presBtn) {
+        e.stopPropagation();
+        window.openLessonPresentation(presBtn.dataset.lessonPres || '');
+        return;
+      }
+      const lessonCard = e.target.closest?.('[data-open-lesson]');
+      if (lessonCard) {
+        openLessonModal(lessonCard.dataset.openLesson || '');
+        return;
+      }
+      const rosterBtn = e.target.closest?.('[data-roster-lesson]');
+      if (rosterBtn) {
+        openRosterTicketForStudent(rosterBtn.dataset.rosterLesson || '', rosterBtn.dataset.rosterCid || '');
+        return;
+      }
+      const kkBtn = e.target.closest?.('[data-open-kk-lesson]');
+      if (kkBtn && !kkBtn.disabled) {
+        openKkModal(kkBtn.dataset.openKkLesson || '', kkBtn.dataset.openKkCid || '');
+        return;
+      }
+      const noteBtn = e.target.closest?.('[data-open-note-lesson]');
+      if (noteBtn) {
+        openStudentNoteModal(noteBtn.dataset.openNoteLesson || '', noteBtn.dataset.openNoteCid || '');
+        return;
+      }
+      const absentBtn = e.target.closest?.('[data-absent-send]');
+      if (absentBtn && !absentBtn.disabled) {
+        window.sendAbsentList(absentBtn.dataset.absentSend || '');
       }
     });
     document.addEventListener('keydown', (e) => {
       if (e.key !== 'Enter' && e.key !== ' ') return;
       if (e.target.closest?.('button, a, input, select, textarea')) return;
+      const lessonCard = e.target.closest?.('[data-open-lesson]');
+      if (lessonCard) {
+        e.preventDefault();
+        openLessonModal(lessonCard.dataset.openLesson || '');
+        return;
+      }
       const extCard = e.target.closest?.('[data-open-external]');
       if (extCard) {
         e.preventDefault();
