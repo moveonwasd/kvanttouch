@@ -5,7 +5,7 @@
 (() => {
   'use strict';
 
-  const REQUIRED_SCRIPT_VERSION = '2.9.12';
+  const REQUIRED_SCRIPT_VERSION = '2.9.13';
   const B24_CHAT_SUPPORT = 'chat2915753'; // Поддержка: педагоги и админы
   const B24_CHAT_ZERO = 'chat2916055';    // Поддержка: новые клиенты + нулевые уроки
   const B24_CHAT_SEARCH = 'chat5284931';  // Поиск учеников(преподаватели)
@@ -1549,7 +1549,7 @@
       ? `<a href="${esc(hrefOrAction)}" target="_blank" rel="noopener noreferrer" class="pill-btn" style="background:var(--ink-dark);color:var(--accent-yellow);padding:7px 16px;font-size:13.5px;text-decoration:none;">${esc(label)}</a>`
       : `<button type="button" class="pill-btn" style="background:var(--ink-dark);color:var(--accent-yellow);padding:7px 16px;font-size:13.5px;" onclick="${hrefOrAction}">${esc(label)}</button>`;
     const noticeRow = (html, actions, variant = 'urgent') =>
-      `<div class="system-notice${variant === 'normal' ? ' normal' : ''}" style="justify-content:space-between;flex-wrap:wrap;gap:12px;"><span style="display:inline-flex;align-items:center;gap:10px;">${icon(variant === 'normal' ? 'tri-alert' : 'hex-alert')}<span>${html}</span></span><span style="display:inline-flex;align-items:center;gap:8px;flex-wrap:wrap;">${actions}</span></div>`;
+      `<div class="system-notice${variant === 'normal' ? ' normal' : ''}" style="justify-content:space-between;flex-wrap:wrap;gap:12px;"><span style="display:inline-flex;align-items:center;gap:10px;min-width:0;flex:1 1 260px;">${icon(variant === 'normal' ? 'tri-alert' : 'hex-alert')}<span>${html}</span></span><span style="display:inline-flex;align-items:center;gap:8px;flex-wrap:wrap;flex-shrink:0;">${actions}</span></div>`;
     const normalNoticeBtn = (label, href) =>
       `<a href="${esc(href)}" target="_blank" rel="noopener noreferrer" class="pill-btn white" style="padding:7px 16px;font-size:13.5px;text-decoration:none;">${esc(label)}</a>`;
 
