@@ -1,5 +1,5 @@
 /* ============================================================================
-   ((квантtouch)) v2.9.22 — Core Controller
+   ((квантtouch)) v2.9.23 — Core Controller
    ============================================================================ */
 
 (() => {
@@ -1830,6 +1830,39 @@
     try { (firstFocusable || panel).focus({ preventScroll: true }); } catch (e) {}
   }
 
+  const closedCrmSnapshots = new Map(); // lessonId -> serialized baseline JSON for conducted lessons
+
+  function captureClosedCrmSnapshot(l) {
+    if (!l?.crm || l.status !== '3') return null;
+    const draft = getDraft(l.id);
+    const students = {};
+    l.students.filter((st) => st.inCrm).sort((a, b) => String(a.cid).localeCompare(String(b.cid))).forEach((st) => {
+      const sd = getStudentDraft(l, st);
+      students[st.cid] = {
+        present: Boolean(sd.present),
+        reasonId: String(sd.reasonId || ''),
+        studentNote: String(sd.studentNote || '')
+      };
+    });
+    return JSON.stringify({
+      note: String(draft.note ?? ''),
+      topic: String(draft.topicOverride || (l.title !== 'Неизвестно' ? l.title : '')),
+      videoUrl: String(draft.videoUrl ?? l.crm?.videoUrl ?? '').trim(),
+      students
+    });
+  }
+
+  function autoSaveClosedLessonIfChanged(lessonId) {
+    const baseline = closedCrmSnapshots.get(lessonId);
+    closedCrmSnapshots.delete(lessonId);
+    if (!baseline) return;
+    const l = lessons.find((x) => x.id === lessonId);
+    if (!l?.crm || l.status !== '3') return;
+    const current = captureClosedCrmSnapshot(l);
+    if (!current || current === baseline) return;
+    window.saveConductedCrmAction(lessonId);
+  }
+
   function closeModalById(id) {
     const idx = modalStack.findIndex((m) => m.id === id);
     if (idx < 0) return;
@@ -1845,10 +1878,12 @@
       }
       kkModalState = null;
     }
-    if (removed.id.startsWith('lesson-')) resetRecPicker();
+    const closedLessonId = removed.id.startsWith('lesson-') ? removed.id.slice('lesson-'.length) : null;
+    if (closedLessonId) resetRecPicker();
     removed.layer.remove();
     syncModalInert();
     if (pendingKkSnapshot) saveKkSnapshotToErp(pendingKkSnapshot);
+    if (closedLessonId) autoSaveClosedLessonIfChanged(closedLessonId);
   }
 
   function popModal() {
@@ -1866,9 +1901,11 @@
         return;
       }
       if (top.id.startsWith('kk-')) kkModalState = null;
-      if (top.id.startsWith('lesson-')) resetRecPicker();
+      const closedLessonId = top.id.startsWith('lesson-') ? top.id.slice('lesson-'.length) : null;
+      if (closedLessonId) resetRecPicker();
       top.layer.remove();
       syncModalInert();
+      if (closedLessonId) autoSaveClosedLessonIfChanged(closedLessonId);
       if (top.prevFocus && top.prevFocus.isConnected && typeof top.prevFocus.focus === 'function') {
         try { top.prevFocus.focus(); } catch (e) {}
       }
@@ -2248,6 +2285,10 @@
       });
 
       if (draftChanged) persistStore();
+      if (isConducted) {
+        const updatedSnap = captureClosedCrmSnapshot(l);
+        if (updatedSnap) closedCrmSnapshots.set(l.id, updatedSnap);
+      }
       changed = true;
     }
 
@@ -2315,6 +2356,10 @@
         dirty = true;
       }
       if (dirty) persistStore();
+    }
+    if (l.crm && l.status === '3') {
+      const snap = captureClosedCrmSnapshot(l);
+      if (snap) closedCrmSnapshots.set(l.id, snap);
     }
     resetRecPicker(l.id);
     pushModal(`lesson-${l.id}`, 'wide', buildExpandedLessonHtml(l));
@@ -2422,9 +2467,7 @@
     if (canReturn) {
       footerActions.push(`<button class="pill-btn ghost" onclick="returnLessonAction('${esc(l.id)}')">Вернуть в план</button>`);
     }
-    if (l.crm && l.status === '3') {
-      footerActions.push(`<button class="pill-btn white" onclick="saveConductedCrmAction('${esc(l.id)}')">${icon('check')}<span>Сохранить в CRM</span></button>`);
-    }
+    // Conducted lessons auto-save to CRM on modal close when changes are made (no manual Save button)
     // Recoverable split-brain: show ONLY "Закрыть в ERP" on ERP-only OR CRM-closed/canceled lessons where ERP is still open
     // (auto-starts ERP before finishing if not started yet)
     const showCloseErp = Boolean(l.erp && l.erp.lifecycleState !== 'completed' && !l.erp.endAt && l.erp.detail?.selfServiceAllowed !== false && (!l.crm || l.status === '2' || l.status === '3'));
