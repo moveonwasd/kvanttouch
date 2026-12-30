@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         ((квантtouch))
 // @namespace    https://moveonwasd.github.io/kvanttouch/
-// @version      2.9.12
+// @version      2.9.13
 // @description  Мост для синхронизации AlfaCRM, ERP Квантастика, Контур.Толк и Битрикс24 в едином интерфейсе ((квантtouch))
 // @author       Kvantastica
 // @updateURL    https://moveonwasd.github.io/kvanttouch/kvanttouch.user.js
@@ -32,7 +32,7 @@
     'use strict';
 
     const host = window.location.hostname;
-    const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info.script) ? GM_info.script.version : '2.9.12';
+    const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info.script) ? GM_info.script.version : '2.9.13';
     const STORE_KEY = 'kvant_touch_store_v2';
 
     const CRM_BASE = 'https://codeclassonline.s20.online';
@@ -581,8 +581,9 @@
             url,
             headers
         });
-        if (res.status === 401 && cached) {
-            clearCachedTalkAuth(talkOrigin);
+        if (res.status === 401) {
+            console.warn('[kvanttouch] talkRequest 401:', { hasCachedToken: Boolean(cached), path: url.replace(talkOrigin, '') });
+            if (cached) clearCachedTalkAuth(talkOrigin);
         }
         return res;
     }
@@ -1767,8 +1768,8 @@
     else if (host === 'ktalk.ru' || host.endsWith('.ktalk.ru')) {
         const hash = window.location.hash || '';
 
-        // 3.0 Capture OIDC Bearer token from localStorage or live SPA API calls (never logged)
-        const saveTalkAuth = (authValue, expiresAt = 0) => {
+        // 3.0 Capture OIDC Bearer token from localStorage/sessionStorage or live SPA API calls (never logged)
+        const saveTalkAuth = (authValue, expiresAt = 0, source = 'unknown') => {
             if (!authValue || typeof authValue !== 'string' || !/^Bearer\s+\S+/i.test(authValue.trim())) return;
             const prev = GM_getValue(TALK_AUTH_KEY, null);
             const cleanAuth = authValue.trim();
@@ -1779,28 +1780,35 @@
                 expiresAt: Number(expiresAt) || 0,
                 capturedAt: Date.now()
             });
+            console.log('[kvanttouch] ktalk auth captured via', source, { hasExp: Boolean(expiresAt) });
         };
-        const scanTalkStorageForToken = () => {
+        const scanStorageObj = (storage, storageName) => {
             try {
-                for (let i = 0; i < localStorage.length; i++) {
-                    const k = localStorage.key(i);
+                for (let i = 0; i < storage.length; i++) {
+                    const k = storage.key(i);
                     if (!k) continue;
-                    const raw = localStorage.getItem(k);
-                    if (!raw || raw[0] !== '{' || !raw.includes('access_token')) continue;
-                    try {
-                        const obj = JSON.parse(raw);
-                        if (obj && typeof obj.access_token === 'string' && obj.access_token.length > 20) {
-                            const expMs = obj.expires_at ? Number(obj.expires_at) * 1000 : 0;
-                            if (!expMs || expMs > Date.now() + 15000) {
-                                saveTalkAuth(`${obj.token_type || 'Bearer'} ${obj.access_token}`, expMs);
-                                return true;
+                    const raw = storage.getItem(k);
+                    if (!raw) continue;
+                    if (raw[0] === '{' && raw.includes('access_token')) {
+                        try {
+                            const obj = JSON.parse(raw);
+                            if (obj && typeof obj.access_token === 'string' && obj.access_token.length > 20) {
+                                const expMs = obj.expires_at ? Number(obj.expires_at) * 1000 : 0;
+                                if (!expMs || expMs > Date.now() + 15000) {
+                                    saveTalkAuth(`${obj.token_type || 'Bearer'} ${obj.access_token}`, expMs, `${storageName}:oidc`);
+                                    return true;
+                                }
                             }
-                        }
-                    } catch (e) {}
+                        } catch (e) {}
+                    } else if (/^eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}$/.test(raw.trim())) {
+                        saveTalkAuth(`Bearer ${raw.trim()}`, 0, `${storageName}:jwt`);
+                        return true;
+                    }
                 }
             } catch (e) {}
             return false;
         };
+        const scanTalkStorageForToken = () => scanStorageObj(localStorage, 'localStorage') || scanStorageObj(sessionStorage, 'sessionStorage');
         scanTalkStorageForToken();
         try {
             const pageWin = typeof unsafeWindow !== 'undefined' ? unsafeWindow : window;
@@ -1813,13 +1821,13 @@
                         if (h) {
                             if (typeof h.get === 'function') {
                                 const a = h.get('authorization') || h.get('Authorization');
-                                if (a) saveTalkAuth(a);
+                                if (a) saveTalkAuth(a, 0, 'fetch');
                             } else if (Array.isArray(h)) {
                                 const pair = h.find(([nk]) => String(nk).toLowerCase() === 'authorization');
-                                if (pair) saveTalkAuth(pair[1]);
+                                if (pair) saveTalkAuth(pair[1], 0, 'fetch');
                             } else if (typeof h === 'object') {
                                 const key = Object.keys(h).find((nk) => nk.toLowerCase() === 'authorization');
-                                if (key) saveTalkAuth(h[key]);
+                                if (key) saveTalkAuth(h[key], 0, 'fetch');
                             }
                         }
                     } catch (e) {}
@@ -1832,7 +1840,7 @@
                 pageWin.XMLHttpRequest.prototype.setRequestHeader = function (name, value) {
                     try {
                         if (String(name || '').toLowerCase() === 'authorization' && value) {
-                            saveTalkAuth(String(value));
+                            saveTalkAuth(String(value), 0, 'xhr');
                         }
                     } catch (e) {}
                     return origSet.apply(this, arguments);
