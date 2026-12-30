@@ -405,18 +405,16 @@
     return `<i class="${cls} icon icon-${size}" aria-hidden="true"></i>`;
   }
 
-  const SCHOOL_TZ = 'Europe/Moscow';
-  const mskPartsFmt = new Intl.DateTimeFormat('en-CA', {
-    timeZone: SCHOOL_TZ,
-    year: 'numeric', month: '2-digit', day: '2-digit',
-    hour: '2-digit', minute: '2-digit', second: '2-digit',
-    hourCycle: 'h23'
-  });
-
   function getMskParts(input = new Date()) {
     const d = input instanceof Date ? input : new Date(input);
+    const fmt = getMskParts._fmt || (getMskParts._fmt = new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Europe/Moscow',
+      year: 'numeric', month: '2-digit', day: '2-digit',
+      hour: '2-digit', minute: '2-digit', second: '2-digit',
+      hourCycle: 'h23'
+    }));
     const parts = {};
-    for (const p of mskPartsFmt.formatToParts(d)) {
+    for (const p of fmt.formatToParts(d)) {
       if (p.type !== 'literal') parts[p.type] = Number(p.value);
     }
     return {
@@ -443,14 +441,14 @@
   function formatMskTime(input) {
     const d = input instanceof Date ? input : new Date(input);
     if (Number.isNaN(d.getTime())) return '';
-    return d.toLocaleTimeString('ru-RU', { timeZone: SCHOOL_TZ, hour: '2-digit', minute: '2-digit' });
+    return d.toLocaleTimeString('ru-RU', { timeZone: 'Europe/Moscow', hour: '2-digit', minute: '2-digit' });
   }
 
   function formatMskDateTime(input = new Date()) {
     const d = input instanceof Date ? input : new Date(input);
     if (Number.isNaN(d.getTime())) return '';
     return d.toLocaleString('ru-RU', {
-      timeZone: SCHOOL_TZ,
+      timeZone: 'Europe/Moscow',
       day: '2-digit', month: 'short', year: 'numeric',
       hour: '2-digit', minute: '2-digit'
     });
