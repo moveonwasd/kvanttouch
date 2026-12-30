@@ -201,6 +201,15 @@
 
   function buildRecSelectOptionsHtml(l, currentUrl) {
     const opts = [];
+    const talkNotAuthed = lastPayload?.talkAuthOk === false;
+    if (talkNotAuthed) {
+      if (currentUrl) {
+        opts.push(`<option value="url:${esc(currentUrl)}" selected>${esc(recPickerState.labels[currentUrl] || currentUrl)}</option>`);
+      } else {
+        opts.push(`<option value="" selected>Выбрать…</option>`);
+      }
+      return opts.join('');
+    }
     if (recPickerState.loading && !recPickerState.items.length) {
       opts.push(`<option value="" selected>Загрузка записей…</option>`);
     } else if (recPickerState.error && !recPickerState.items.length) {
@@ -246,6 +255,7 @@
         recPickerState.lastHtml = nextHtml;
         sel.innerHTML = nextHtml;
       }
+      sel.disabled = lastPayload?.talkAuthOk === false;
     }
   }
 
@@ -319,10 +329,11 @@
     }
     const optsHtml = buildRecSelectOptionsHtml(l, currentUrl);
     recPickerState.lastHtml = optsHtml;
+    const talkNotAuthed = lastPayload?.talkAuthOk === false;
     return `
       <div class="expanded-footer-comment">
         <label class="field-label" for="rec-picker-select">Ссылка на запись</label>
-        <select id="rec-picker-select" class="reason-select rec-native-select" onpointerdown="onTalkRecSelectOpen('${esc(l.id)}')" onfocus="onTalkRecSelectOpen('${esc(l.id)}')" onblur="onTalkRecSelectBlur('${esc(l.id)}')" onchange="onTalkRecSelectChange('${esc(l.id)}', this.value)">${optsHtml}</select>
+        <select id="rec-picker-select" class="reason-select rec-native-select"${talkNotAuthed ? ' disabled' : ''} onpointerdown="onTalkRecSelectOpen('${esc(l.id)}')" onfocus="onTalkRecSelectOpen('${esc(l.id)}')" onblur="onTalkRecSelectBlur('${esc(l.id)}')" onchange="onTalkRecSelectChange('${esc(l.id)}', this.value)">${optsHtml}</select>
       </div>
     `;
   }
@@ -3579,6 +3590,7 @@
       schedulePersistStore(document.getElementById('lesson-save-ind'));
     },
     onTalkRecSelectOpen: (lessonId) => {
+      if (lastPayload?.talkAuthOk === false) return;
       if (recPickerState.lessonId === lessonId && recPickerState.open) return;
       recPickerState.lessonId = lessonId;
       recPickerState.manual = false;
