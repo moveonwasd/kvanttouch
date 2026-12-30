@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         ((квантtouch))
 // @namespace    https://moveonwasd.github.io/kvanttouch/
-// @version      2.9.11
+// @version      2.9.12
 // @description  Мост для синхронизации AlfaCRM, ERP Квантастика, Контур.Толк и Битрикс24 в едином интерфейсе ((квантtouch))
 // @author       Kvantastica
 // @updateURL    https://moveonwasd.github.io/kvanttouch/kvanttouch.user.js
@@ -32,7 +32,7 @@
     'use strict';
 
     const host = window.location.hostname;
-    const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info.script) ? GM_info.script.version : '2.9.11';
+    const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info.script) ? GM_info.script.version : '2.9.12';
     const STORE_KEY = 'kvant_touch_store_v2';
 
     const CRM_BASE = 'https://codeclassonline.s20.online';
@@ -552,6 +552,41 @@
         return res;
     }
 
+    const TALK_AUTH_KEY = 'kvant_talk_auth_v1';
+
+    function getCachedTalkAuth(talkOrigin) {
+        const cached = GM_getValue(TALK_AUTH_KEY, null);
+        if (!cached || !cached.auth || cached.origin !== talkOrigin) return null;
+        if (cached.expiresAt && Date.now() >= cached.expiresAt - 15000) return null;
+        return cached;
+    }
+
+    function clearCachedTalkAuth(talkOrigin) {
+        const cached = GM_getValue(TALK_AUTH_KEY, null);
+        if (cached && cached.origin === talkOrigin) {
+            try { GM_deleteValue(TALK_AUTH_KEY); } catch (e) {}
+        }
+    }
+
+    async function talkRequest(talkOrigin, url, options = {}) {
+        const cached = getCachedTalkAuth(talkOrigin);
+        const headers = {
+            'Accept': 'application/json',
+            'X-Platform': 'web',
+            ...(cached ? { 'Authorization': cached.auth } : {}),
+            ...(options.headers || {})
+        };
+        const res = await gmRequest({
+            ...options,
+            url,
+            headers
+        });
+        if (res.status === 401 && cached) {
+            clearCachedTalkAuth(talkOrigin);
+        }
+        return res;
+    }
+
     async function checkTalkAuth(talkUrl) {
         if (!talkUrl) return null;
         let talkOrigin = null;
@@ -562,17 +597,19 @@
             }
         } catch (e) {}
         if (!talkOrigin) return null;
-        const jsonHdr = { 'Accept': 'application/json' };
+        const cached = getCachedTalkAuth(talkOrigin);
         const [mineRes, allRes] = await Promise.all([
-            gmRequest({ url: `${talkOrigin}/api/recordings?skip=0&top=1&initiator=true`, expectJson: true, timeout: 8000, headers: jsonHdr }),
-            gmRequest({ url: `${talkOrigin}/api/recordings?skip=0&top=1&initiator=false`, expectJson: true, timeout: 8000, headers: jsonHdr })
+            talkRequest(talkOrigin, `${talkOrigin}/api/recordings?skip=0&top=1&initiator=true`, { expectJson: true, timeout: 8000 }),
+            talkRequest(talkOrigin, `${talkOrigin}/api/recordings?skip=0&top=1&initiator=false`, { expectJson: true, timeout: 8000 })
         ]);
         if (mineRes.ok || allRes.ok) return true;
-        // Kontur.Talk can return 401 on plain /api/recordings even when logged into the SPA;
-        // return null (unknown) so we don't show a false "not logged in" banner until the real auth header is mapped.
-        console.warn('[kvanttouch] checkTalkAuth inconclusive:', {
-            mine: { status: mineRes.status, auth: mineRes.authRequired, finalUrl: mineRes.finalUrl },
-            all: { status: allRes.status, auth: allRes.authRequired, finalUrl: allRes.finalUrl }
+        // If we had a cached Bearer token and it returned 401, session truly expired.
+        if (cached && (mineRes.status === 401 || allRes.status === 401)) return false;
+        // Otherwise, Kontur.Talk requires its SPA Bearer token (captured when visiting *.ktalk.ru once).
+        console.warn('[kvanttouch] checkTalkAuth inconclusive (no cached token or non-401):', {
+            hasCachedToken: Boolean(cached),
+            mine: { status: mineRes.status, auth: mineRes.authRequired },
+            all: { status: allRes.status, auth: allRes.authRequired }
         });
         return null;
     }
@@ -1222,11 +1259,11 @@
                     send('ACTION_RESULT', { ok: false, error: 'Некорректный ID записи' }, requestId);
                     return;
                 }
-                const recRes = await gmRequest({
-                    url: `${talkOrigin}/api/recordings/${encodeURIComponent(recId)}`,
-                    expectJson: true,
-                    headers: { 'Accept': 'application/json' }
-                });
+                const recRes = await talkRequest(
+                    talkOrigin,
+                    `${talkOrigin}/api/recordings/${encodeURIComponent(recId)}`,
+                    { expectJson: true }
+                );
                 if (recRes.authRequired || recRes.status === 401 || recRes.status === 403) {
                     send('ACTION_RESULT', { ok: false, authRequired: true, error: 'Не выполнен вход в Контур.Толк' }, requestId);
                     return;
@@ -1252,10 +1289,9 @@
                 } catch (e) {}
                 const targetDate = /^\d{4}-\d{2}-\d{2}$/.test(String(payload?.date || '')) ? String(payload.date) : '';
                 const toLocalISO = (iso) => getMskIsoDate(iso);
-                const jsonHdr = { 'Accept': 'application/json' };
                 const [mineRes, allRes] = await Promise.all([
-                    gmRequest({ url: `${talkOrigin}/api/recordings?skip=0&top=50&initiator=true`, expectJson: true, headers: jsonHdr }),
-                    gmRequest({ url: `${talkOrigin}/api/recordings?skip=0&top=50&initiator=false`, expectJson: true, headers: jsonHdr })
+                    talkRequest(talkOrigin, `${talkOrigin}/api/recordings?skip=0&top=50&initiator=true`, { expectJson: true }),
+                    talkRequest(talkOrigin, `${talkOrigin}/api/recordings?skip=0&top=50&initiator=false`, { expectJson: true })
                 ]);
                 if (mineRes.authRequired || mineRes.status === 401 || (!mineRes.ok && (allRes.authRequired || allRes.status === 401))) {
                     send('ACTION_RESULT', { ok: false, authRequired: true, error: 'Не выполнен вход в Контур.Толк' }, requestId);
@@ -1300,8 +1336,7 @@
                 }
                 const recUrl = `${talkOrigin}/recordings/${encodeURIComponent(recId)}`;
                 const accessUrl = `${talkOrigin}/api/recordings/${encodeURIComponent(recId)}/access`;
-                const jsonHdr = { 'Accept': 'application/json' };
-                const getAccess = async () => gmRequest({ url: accessUrl, expectJson: true, headers: jsonHdr });
+                const getAccess = async () => talkRequest(talkOrigin, accessUrl, { expectJson: true });
                 const cur = await getAccess();
                 if (cur.authRequired || cur.status === 401 || cur.status === 403) {
                     send('ACTION_RESULT', { ok: false, authRequired: true, error: 'Не выполнен вход в Контур.Толк' }, requestId);
@@ -1330,10 +1365,9 @@
                 ];
                 let firstErr = '';
                 for (const spec of trySpecs) {
-                    const patchRes = await gmRequest({
+                    const patchRes = await talkRequest(talkOrigin, spec.url, {
                         method: spec.method,
-                        url: spec.url,
-                        headers: { 'Content-Type': spec.ct || 'application/json', 'Accept': 'application/json' },
+                        headers: { 'Content-Type': spec.ct || 'application/json' },
                         data: JSON.stringify(spec.body)
                     });
                     console.log('[kvanttouch] ktalk access try:', spec.name, 'status=', patchRes.status, 'ok=', patchRes.ok, 'err=', patchRes.error || '');
@@ -1362,13 +1396,12 @@
 
                 // Fast, 100% language-independent Kontur.Talk REST API path
                 const grabViaApi = async () => {
-                    const jsonHdr = { 'Accept': 'application/json' };
-                    let listRes = await gmRequest({ url: `${talkOrigin}/api/recordings?skip=0&top=5&initiator=true`, expectJson: true, headers: jsonHdr });
+                    let listRes = await talkRequest(talkOrigin, `${talkOrigin}/api/recordings?skip=0&top=5&initiator=true`, { expectJson: true });
                     if (listRes.status === 401 || listRes.status === 403) {
                         return { ok: false, authRequired: true, error: 'Не выполнен вход в Контур.Толк' };
                     }
                     if (!listRes.ok || !Array.isArray(listRes.data?.recordings) || !listRes.data.recordings.length) {
-                        listRes = await gmRequest({ url: `${talkOrigin}/api/recordings?skip=0&top=5&initiator=false`, expectJson: true, headers: jsonHdr });
+                        listRes = await talkRequest(talkOrigin, `${talkOrigin}/api/recordings?skip=0&top=5&initiator=false`, { expectJson: true });
                     }
                     if (listRes.status === 401 || listRes.status === 403) {
                         return { ok: false, authRequired: true, error: 'Не выполнен вход в Контур.Толк' };
@@ -1386,7 +1419,7 @@
                     const recUrl = `${talkOrigin}/recordings/${encodeURIComponent(recId)}`;
                     const accessUrl = `${talkOrigin}/api/recordings/${encodeURIComponent(recId)}/access`;
 
-                    const getAccess = async () => gmRequest({ url: accessUrl, expectJson: true, headers: jsonHdr });
+                    const getAccess = async () => talkRequest(talkOrigin, accessUrl, { expectJson: true });
                     const cur = await getAccess();
                     if (!cur.ok) return null;
                     if (cur.data?.linkAccess?.scope === 'global') {
@@ -1399,10 +1432,9 @@
                         { userAccesses: cur.data?.userAccesses || [], linkAccess: { scope: 'global' } }
                     ];
                     for (const bodyObj of tryBodies) {
-                        const patchRes = await gmRequest({
+                        const patchRes = await talkRequest(talkOrigin, accessUrl, {
                             method: 'PATCH',
-                            url: accessUrl,
-                            headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
+                            headers: { 'Content-Type': 'application/json' },
                             data: JSON.stringify(bodyObj)
                         });
                         if (patchRes.authRequired || patchRes.status === 401 || patchRes.status === 403) {
@@ -1734,6 +1766,79 @@
     // -------------------------------------------------------------------------
     else if (host === 'ktalk.ru' || host.endsWith('.ktalk.ru')) {
         const hash = window.location.hash || '';
+
+        // 3.0 Capture OIDC Bearer token from localStorage or live SPA API calls (never logged)
+        const saveTalkAuth = (authValue, expiresAt = 0) => {
+            if (!authValue || typeof authValue !== 'string' || !/^Bearer\s+\S+/i.test(authValue.trim())) return;
+            const prev = GM_getValue(TALK_AUTH_KEY, null);
+            const cleanAuth = authValue.trim();
+            if (prev && prev.origin === window.location.origin && prev.auth === cleanAuth && prev.expiresAt === expiresAt) return;
+            GM_setValue(TALK_AUTH_KEY, {
+                origin: window.location.origin,
+                auth: cleanAuth,
+                expiresAt: Number(expiresAt) || 0,
+                capturedAt: Date.now()
+            });
+        };
+        const scanTalkStorageForToken = () => {
+            try {
+                for (let i = 0; i < localStorage.length; i++) {
+                    const k = localStorage.key(i);
+                    if (!k) continue;
+                    const raw = localStorage.getItem(k);
+                    if (!raw || raw[0] !== '{' || !raw.includes('access_token')) continue;
+                    try {
+                        const obj = JSON.parse(raw);
+                        if (obj && typeof obj.access_token === 'string' && obj.access_token.length > 20) {
+                            const expMs = obj.expires_at ? Number(obj.expires_at) * 1000 : 0;
+                            if (!expMs || expMs > Date.now() + 15000) {
+                                saveTalkAuth(`${obj.token_type || 'Bearer'} ${obj.access_token}`, expMs);
+                                return true;
+                            }
+                        }
+                    } catch (e) {}
+                }
+            } catch (e) {}
+            return false;
+        };
+        scanTalkStorageForToken();
+        try {
+            const pageWin = typeof unsafeWindow !== 'undefined' ? unsafeWindow : window;
+            if (typeof pageWin.fetch === 'function' && !pageWin.__kvantTalkFetchHooked) {
+                pageWin.__kvantTalkFetchHooked = true;
+                const origFetch = pageWin.fetch.bind(pageWin);
+                pageWin.fetch = function (input, init) {
+                    try {
+                        const h = init?.headers;
+                        if (h) {
+                            if (typeof h.get === 'function') {
+                                const a = h.get('authorization') || h.get('Authorization');
+                                if (a) saveTalkAuth(a);
+                            } else if (Array.isArray(h)) {
+                                const pair = h.find(([nk]) => String(nk).toLowerCase() === 'authorization');
+                                if (pair) saveTalkAuth(pair[1]);
+                            } else if (typeof h === 'object') {
+                                const key = Object.keys(h).find((nk) => nk.toLowerCase() === 'authorization');
+                                if (key) saveTalkAuth(h[key]);
+                            }
+                        }
+                    } catch (e) {}
+                    return origFetch(input, init);
+                };
+            }
+            if (pageWin.XMLHttpRequest && !pageWin.__kvantTalkXhrHooked) {
+                pageWin.__kvantTalkXhrHooked = true;
+                const origSet = pageWin.XMLHttpRequest.prototype.setRequestHeader;
+                pageWin.XMLHttpRequest.prototype.setRequestHeader = function (name, value) {
+                    try {
+                        if (String(name || '').toLowerCase() === 'authorization' && value) {
+                            saveTalkAuth(String(value));
+                        }
+                    } catch (e) {}
+                    return origSet.apply(this, arguments);
+                };
+            }
+        } catch (e) {}
 
         // 3A. Auto-grab latest recording link from /content/artifacts/recordings
         const readGrabReq = () => {
